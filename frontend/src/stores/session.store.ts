@@ -6,7 +6,7 @@ import { keyStore } from '../lib/device-keys.ts';
 import { forgetEpochKeys } from '../lib/epoch-keys.ts';
 import { disownKeys, keysOwner, ownKeys } from '../lib/key-owner.ts';
 import { setHeldUp } from '../lib/held-up.ts';
-import { forgetSessionToken, keepSessionToken, telegramInitData } from '../lib/session-token.ts';
+import { forgetSessionToken, keepSessionToken, keepTelegramAccountId, noteTelegramSignOut, telegramAccountId, telegramInitData } from '../lib/session-token.ts';
 import { runtime } from '../lib/runtime.ts';
 import { forgetSigners } from '../lib/sealing.ts';
 import { forgetArchive } from '../services/chat.source.ts';
@@ -121,26 +121,42 @@ export const useSession = createStore((): SessionApi =>
                 const state = await client.auth.me();
                 keepSessionToken(state.token);
 
-                if (state.account == null && state.ended !== 'revoked')
+                // Inside Telegram, exchange the signed launch data for a session. Three
+                // shapes arrive here: signed out (a first launch, or the page load after an
+                // explicit sign-out and a reopen - the cookie a previous visit set is never
+                // delivered in that frame, so `me` recognises nothing), holding a GUEST
+                // session from an earlier visit (a guest key is this browser's invention,
+                // and the Telegram account the launch names outranks it), and holding a
+                // wallet session, which is never hijacked - a launch inside Telegram does
+                // not sign a wallet out. The account a Telegram exchange established is
+                // remembered, so the next launch holding THAT account spends nothing and
+                // mints no new session row. A refusal is not fatal - the session `me`
+                // found, or the signed-out answer below, still stands - but it is said out
+                // loud, because a silent refusal is indistinguishable from no launch data
+                // at all, which is exactly the failure this once hid.
+                const initData = state.ended === 'revoked' ? null : telegramInitData();
+                const exchange = initData !== null
+                    && (state.account == null
+                        || (state.account.guest === true && state.account.id !== telegramAccountId()));
+                if (initData !== null && exchange)
                 {
-                    // Inside Telegram, exchange the signed launch data for a session: the
-                    // cookie a previous visit set is never delivered in that frame, so a
-                    // first launch has nothing `me` can recognise. A refusal here (the
-                    // feature unconfigured, a stale launch) is not fatal - the signed-out
-                    // answer below still stands, and guest sign-in remains.
-                    const initData = telegramInitData();
-                    if (initData !== null)
-                    {
-                        const established = await client.auth.telegram({ input: { initData } }).catch(() => null);
-                        if (established?.account != null)
+                    const established = await client.auth.telegram({ input: { initData } })
+                        .catch((error: unknown) =>
                         {
-                            keepSessionToken(established.token);
-                            claimKeys(established.account.id);
-                            setAccount(established.account);
-                            rememberBeenHere(true);
-                            setHeldUp(false);
-                            return;
-                        }
+                            console.warn('[telegram] sign-in refused', error instanceof ApiError
+                                ? { status: error.status, code: error.code }
+                                : { status: 0, code: 'unreached' });
+                            return null;
+                        });
+                    if (established?.account != null)
+                    {
+                        keepSessionToken(established.token);
+                        keepTelegramAccountId(established.account.id);
+                        claimKeys(established.account.id);
+                        setAccount(established.account);
+                        rememberBeenHere(true);
+                        setHeldUp(false);
+                        return;
                     }
                 }
 
@@ -191,6 +207,9 @@ export const useSession = createStore((): SessionApi =>
      */
     const forget = () =>
     {
+        // The launch this tab arrived on does not sign anybody back in after an explicit
+        // sign-out; reopening the Mini App issues a fresh launch, and that one may.
+        noteTelegramSignOut();
         forgetSessionToken();
         setAccount(null);
         rememberBeenHere(false);

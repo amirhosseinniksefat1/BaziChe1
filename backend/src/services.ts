@@ -2368,7 +2368,8 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         rpcUrl: config.rpcUrl,
         sessionTtlSeconds: SESSION_TTL_SECONDS,
         vault: config.vaultAddress,
-        telegramBotToken: config.telegramBotToken
+        telegramBotToken: config.telegramBotToken,
+        note
     });
 
     const present = (row: {

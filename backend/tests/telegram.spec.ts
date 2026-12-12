@@ -44,14 +44,14 @@ describe('telegram initData verification', () =>
         const launch = signed({ auth_date: String(NOW), user });
         const tampered = launch.replace('Amir', 'Mallory');
 
-        expect(verifyTelegramInitData(tampered, TOKEN, NOW)).toEqual({ ok: false, reason: 'bad-hash' });
+        expect(verifyTelegramInitData(tampered, TOKEN, NOW)).toEqual({ ok: false, reason: 'hash-mismatch' });
     });
 
     it('refuses a launch signed by another bot', () =>
     {
         const launch = signed({ auth_date: String(NOW), user }, '999999:another-bot');
 
-        expect(verifyTelegramInitData(launch, TOKEN, NOW)).toEqual({ ok: false, reason: 'bad-hash' });
+        expect(verifyTelegramInitData(launch, TOKEN, NOW)).toEqual({ ok: false, reason: 'hash-mismatch' });
     });
 
     it('refuses a stale launch however valid its hash', () =>
@@ -65,7 +65,7 @@ describe('telegram initData verification', () =>
     {
         const launch = signed({ auth_date: String(NOW), query_id: 'AAE1' });
 
-        expect(verifyTelegramInitData(launch, TOKEN, NOW)).toEqual({ ok: false, reason: 'no-user' });
+        expect(verifyTelegramInitData(launch, TOKEN, NOW)).toEqual({ ok: false, reason: 'missing-user' });
     });
 
     it('refuses malformed input without throwing', () =>

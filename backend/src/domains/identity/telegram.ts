@@ -30,7 +30,7 @@ export interface TelegramUser
 
 export type TelegramVerdict =
     | { ok: true; user: TelegramUser }
-    | { ok: false; reason: 'malformed' | 'bad-hash' | 'stale' | 'no-user' };
+    | { ok: false; reason: 'malformed' | 'hash-mismatch' | 'stale' | 'missing-user' };
 
 /**
  * Verifies raw initData against the bot token. Total: every refusal is a value, never a throw,
@@ -99,7 +99,7 @@ export function verifyTelegramInitData(
 
     if (given.length !== expected.length || !timingSafeEqual(given, expected))
     {
-        return { ok: false, reason: 'bad-hash' };
+        return { ok: false, reason: 'hash-mismatch' };
     }
 
     const authDate = Number(fields.get('auth_date'));
@@ -113,7 +113,7 @@ export function verifyTelegramInitData(
     const rawUser = fields.get('user');
     if (rawUser === undefined)
     {
-        return { ok: false, reason: 'no-user' };
+        return { ok: false, reason: 'missing-user' };
     }
 
     let parsed: unknown;
@@ -123,12 +123,12 @@ export function verifyTelegramInitData(
     }
     catch
     {
-        return { ok: false, reason: 'no-user' };
+        return { ok: false, reason: 'missing-user' };
     }
 
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
     {
-        return { ok: false, reason: 'no-user' };
+        return { ok: false, reason: 'missing-user' };
     }
 
     const user = parsed as Record<string, unknown>;
@@ -138,7 +138,7 @@ export function verifyTelegramInitData(
     // cannot be read exactly cannot name an account.
     if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)
     {
-        return { ok: false, reason: 'no-user' };
+        return { ok: false, reason: 'missing-user' };
     }
 
     const text = (value: unknown, most: number): string | undefined =>

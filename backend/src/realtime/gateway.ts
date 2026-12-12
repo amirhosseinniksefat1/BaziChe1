@@ -194,6 +194,16 @@ export function attachRealtime(server: Server, deps: GatewayDeps): () => void
                 pending: true
             };
 
+            // Said out loud, once per such socket: a cookieless handshake is the Telegram
+            // Mini App's shape, and without this line its absence from the log reads the
+            // same as a socket that never arrived. The handshake budget bounds the volume.
+            const cookieless = request.headers.cookie === undefined
+                && request.headers.authorization === undefined;
+            if (cookieless)
+            {
+                deps.log.info('realtime cookieless handshake admitted', { connection: connection.id });
+            }
+
             const buffered: string[] = [];
             const lastSeen: Record<string, number> = {};
             const spent: Record<string, number[]> = {};
@@ -388,6 +398,12 @@ export function attachRealtime(server: Server, deps: GatewayDeps): () => void
             {
                 if (connection.pending)
                 {
+                    deps.log.warn('realtime auth deadline closed socket', {
+                        connection: connection.id,
+                        code: 4401,
+                        cookieless,
+                        authFrame: authTried
+                    });
                     socket.close(4401, 'Not signed in');
                 }
             }, AUTH_DEADLINE_MS);
@@ -424,9 +440,21 @@ export function attachRealtime(server: Server, deps: GatewayDeps): () => void
 
                         if (principal === null)
                         {
+                            if (byFrame)
+                            {
+                                deps.log.warn('realtime auth frame refused', {
+                                    connection: connection.id,
+                                    reason: 'invalid-session'
+                                });
+                            }
                             if (cookieSettled && authTried && authSettled && connection.pending)
                             {
                                 clearTimeout(deadline);
+                                deps.log.warn('realtime socket closed not signed in', {
+                                    connection: connection.id,
+                                    code: 4401,
+                                    cookieless
+                                });
                                 socket.close(4401, 'Not signed in');
                             }
                             return;
@@ -442,8 +470,20 @@ export function attachRealtime(server: Server, deps: GatewayDeps): () => void
 
                         if (!await deps.hub.bind(connection, principal))
                         {
+                            if (byFrame)
+                            {
+                                deps.log.warn('realtime auth frame refused', {
+                                    connection: connection.id,
+                                    reason: 'bind-refused'
+                                });
+                            }
                             refusing = true;
                             return;
+                        }
+
+                        if (byFrame)
+                        {
+                            deps.log.info('realtime auth frame bound', { connection: connection.id });
                         }
 
                         if (closed)

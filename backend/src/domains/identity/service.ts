@@ -35,6 +35,14 @@ export interface IdentityConfig
 
     /** The Telegram bot token initData is verified against. Empty: Telegram sign-in is off. */
     telegramBotToken: string;
+
+    /**
+     * A line for the server's log, as `services.ts` notes its own. Telegram sign-in outcomes
+     * are said here - reason codes only, never initData, a hash, or a Telegram id - because
+     * the client swallows the refusal and the request log alone cannot tell an unconfigured
+     * bot from a launch signed by another one.
+     */
+    note?: (event: string, fields: Record<string, unknown>, level?: 'info' | 'warn') => void;
 }
 
 interface UserRow
@@ -332,12 +340,14 @@ export function createIdentityService(db: DataSource, config: IdentityConfig)
         {
             if (config.telegramBotToken === '')
             {
+                config.note?.('telegram sign-in refused', { reason: 'unconfigured' }, 'warn');
                 throw new HttpError(503, 'Telegram sign-in is not configured here.', { code: 'telegram-unconfigured', expose: true });
             }
 
             const verdict = verifyTelegramInitData(input.initData, config.telegramBotToken);
             if (!verdict.ok)
             {
+                config.note?.('telegram sign-in refused', { reason: verdict.reason }, 'warn');
                 // One message for every failure, as the wallet route does: which check refused
                 // is only useful to somebody forging launches.
                 throw new UnauthorizedError('That Telegram sign-in could not be verified. Reopen the game from the bot.');
@@ -394,6 +404,7 @@ export function createIdentityService(db: DataSource, config: IdentityConfig)
 
             if (user.is_suspended)
             {
+                config.note?.('telegram sign-in refused', { reason: 'suspended' }, 'warn');
                 const held = await db.getRepository(Suspension).findOneBy({ userId: user.id });
 
                 throw new HttpError(403, 'This account is suspended.', {
@@ -412,6 +423,7 @@ export function createIdentityService(db: DataSource, config: IdentityConfig)
             );
 
             const { token, sessionId } = await openSession(user.id, input.userAgent, true);
+            config.note?.('telegram sign-in succeeded', { created });
             return { token, principal: principalOf(user, sessionId, true), created };
         },
 

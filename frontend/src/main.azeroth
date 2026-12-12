@@ -3,7 +3,14 @@ import { bootClient } from '@azerothjs/kit/client';
 import App from './App.azeroth';
 import { watchChunks } from './lib/chunks.ts';
 import { setRuntime } from './lib/runtime.ts';
+import { captureTelegramInitData } from './lib/session-token.ts';
 import { isLocale, loadCatalogue } from './stores/locale.store.ts';
+
+// Before the router exists: a Telegram Mini App launch writes its signed initData into
+// this address and nowhere else, and the first navigation can replace that address.
+// Captured into sessionStorage here, the session store can still spend it after a guard
+// redirect or the page load a sign-out performs.
+captureTelegramInitData();
 
 if (import.meta.env.DEV)
 {
