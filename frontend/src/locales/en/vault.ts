@@ -106,5 +106,16 @@ export const vault = {
     'fair.chain.giving': 'The stakes have not been given back yet.',
     'fair.limits.title': 'What this does not show',
     'fair.limits.dice': 'The server learns the seed when the last player signs, so it could still decline to lock a game, and everybody would see the lock fail; it cannot change a roll in a game it locked. It can also work out every roll before it is thrown, so this shows that no roll was changed, not that nobody heard one in advance.',
-    'fair.limits.cards': 'The server learns the seed when the last player signs, so it could still decline to lock a game, and everybody would see the lock fail; it cannot change a card in a game it locked. It deals the cards, so it knows every hidden card while a game is on, as any dealer does. And every card dealt in this game can now be worked out, the hands nobody showed included.'
+    'fair.limits.cards': 'The server learns the seed when the last player signs, so it could still decline to lock a game, and everybody would see the lock fail; it cannot change a card in a game it locked. It deals the cards, so it knows every hidden card while a game is on, as any dealer does. And every card dealt in this game can now be worked out, the hands nobody showed included.',
+    'gram.title': 'Your Gram',
+    'gram.lead': 'Link your Telegram or TON wallet. Deposits and betting with Gram are coming; linking now proves the wallet is yours.',
+    'gram.balance': 'In-game balance',
+    'gram.testnet': 'Testnet — test Gram only, no real money.',
+    'gram.connect': 'Connect TON wallet',
+    'gram.connecting': 'Waiting for your wallet…',
+    'gram.linked': 'Wallet linked.',
+    'gram.failed': 'That wallet could not be linked. Try again.',
+    'gram.noProof': 'That wallet did not prove it is yours. Try another wallet.',
+    'gram.unreachable': 'The TON network could not be reached just now. Try again in a moment.',
+    'gram.house': 'House wallet'
 };

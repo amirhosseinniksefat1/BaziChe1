@@ -92,6 +92,9 @@ import { VoiceNote } from './voice-note.entity.ts';
 import { VoicePlay } from './voice-play.entity.ts';
 import { Wallet } from './wallet.entity.ts';
 import { TelegramAccount } from './telegram-account.entity.ts';
+import { GramWallet } from './gram-wallet.entity.ts';
+import { GramLedgerEntry } from './gram-ledger-entry.entity.ts';
+import { GramProofChallenge } from './gram-proof-challenge.entity.ts';
 
 export {
     Achievement, Avatar, Block, Call, CallParticipant, Channel, ChannelMember, ChannelPost, ChannelVote, ChatFile, Conversation, ConversationEpoch, ConversationMember, ConversationPin, Device, Discrepancy, Donation, DonationsOff, EpochKey, EquippedItem, Escrow, EscrowSeat, EstablishedPlayer,
@@ -100,7 +103,7 @@ export {
     Game, GameRule, Group, GroupBan, GroupEvent, GroupInvite, GroupMember, GroupMute, GroupReport, GroupRequest, InviteBoardOff, InviteCampaign, InviteCode, InviteReward, InviteVisit, Market, MarketDisclosure, MarketPosition, Match, MatchAction, MatchPlayer, Message, MinterChange, Mute,
     NftToken, Notice, Notification, OwnedItem, PaidAccount, PlayerStats, ProfileSponsorship, PushSubscription,
     QuickTable, RecoveryNonce, RecoveryVault, Referral, Report, RewardCheckin, RewardCycleTotal, RewardGrant, RewardPayout, RewardQuestOpponent, RewardQuestProgress, RewardStreak, Season, Session, Setting, ShopCollection, ShopItem, ShopOrder, SiweNonce, StaffAction, StaffMember, StakeConsent, Suspension, Table, TableRemoval, TableSeat, TableStake, User,
-    UserAchievement, VoiceNote, VoicePlay, Wallet, TelegramAccount
+    UserAchievement, VoiceNote, VoicePlay, Wallet, TelegramAccount, GramWallet, GramLedgerEntry, GramProofChallenge
 };
 
 /**
@@ -115,7 +118,7 @@ export {
  */
 export const entities: Function[] = [
     Game, GameRule, Achievement,
-    User, Avatar, Wallet, TelegramAccount, Session, SiweNonce, Device, ProfileSponsorship,
+    User, Avatar, Wallet, TelegramAccount, GramWallet, GramLedgerEntry, GramProofChallenge, Session, SiweNonce, Device, ProfileSponsorship,
     Friendship, FriendRequest, Block, Mute, Report,
     Conversation, ConversationMember, VoiceNote, ChatFile, Message, VoicePlay, ConversationPin, ConversationEpoch, EpochKey, EpochArchive,
     RecoveryVault, RecoveryNonce, InviteCode, InviteVisit, InviteCampaign, InviteReward, InviteBoardOff, Referral, EstablishedPlayer,

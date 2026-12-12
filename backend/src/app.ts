@@ -127,6 +127,21 @@ export function buildApp(deps: AppDeps)
         );
     });
 
+    /**
+     * The TON Connect manifest a wallet fetches before it will connect: who this app is,
+     * in the wallet's own prompt. Served from the configured origin rather than a static
+     * file, so the url and icon always name the deployment actually answering - a manifest
+     * pointing at another origin is a proof domain that will never verify. Public and
+     * unauthenticated, as wallets fetch it with no session and no CORS ceremony.
+     */
+    app.get('/tonconnect-manifest.json', () => json({
+        url: deps.config.origin,
+        name: 'Baziche',
+        iconUrl: `${ deps.config.origin }/apple-touch-icon.png`
+    }, {
+        headers: { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=3600' }
+    }));
+
     const ports = deps.ports ?? buildPorts(deps.db, deps.config);
     const api = buildApi(ports);
 

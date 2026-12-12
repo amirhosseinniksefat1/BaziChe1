@@ -117,5 +117,17 @@ export const vault: Pick<Dictionary, keyof typeof reference> = {
     'fair.chain.giving': 'لم تُعَد الرهانات بعد.',
     'fair.limits.title': 'ما لا يُظهره هذا',
     'fair.limits.dice': 'يعرف الخادم البذرة حين يوقّع آخر لاعب، فيمكنه أن يمتنع عن قفل لعبة، وسيرى الجميع فشل القفل؛ لكنه لا يستطيع تغيير رمية في لعبة قفلها. ويمكنه أيضًا حساب كل رمية قبل رميها، لذا يُظهر هذا أن أي رمية لم تتغير، لا أن أحدًا لم يعرفها مسبقًا.',
-    'fair.limits.cards': 'يعرف الخادم البذرة حين يوقّع آخر لاعب، فيمكنه أن يمتنع عن قفل لعبة، وسيرى الجميع فشل القفل؛ لكنه لا يستطيع تغيير ورقة في لعبة قفلها. وهو من يوزّع الأوراق، فيعرف كل ورقة مخفية ما دامت اللعبة قائمة، كأي موزّع. وكل ورقة وُزّعت في هذه اللعبة يمكن الآن حسابها، بما فيها الأيدي التي لم يكشفها أحد.'
+    'fair.limits.cards': 'يعرف الخادم البذرة حين يوقّع آخر لاعب، فيمكنه أن يمتنع عن قفل لعبة، وسيرى الجميع فشل القفل؛ لكنه لا يستطيع تغيير ورقة في لعبة قفلها. وهو من يوزّع الأوراق، فيعرف كل ورقة مخفية ما دامت اللعبة قائمة، كأي موزّع. وكل ورقة وُزّعت في هذه اللعبة يمكن الآن حسابها، بما فيها الأيدي التي لم يكشفها أحد.',
+    'gram.title': 'Your Gram',
+    'gram.lead': 'Link your Telegram or TON wallet. Deposits and betting with Gram are coming; linking now proves the wallet is yours.',
+    'gram.balance': 'In-game balance',
+    'gram.testnet': 'Testnet — test Gram only, no real money.',
+    'gram.connect': 'Connect TON wallet',
+    'gram.connecting': 'Waiting for your wallet…',
+    'gram.linked': 'Wallet linked.',
+    'gram.failed': 'That wallet could not be linked. Try again.',
+    'gram.noProof': 'That wallet did not prove it is yours. Try another wallet.',
+    'gram.unreachable': 'The TON network could not be reached just now. Try again in a moment.',
+    'gram.house': 'House wallet'
+
 };

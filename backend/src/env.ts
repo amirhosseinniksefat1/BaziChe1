@@ -16,7 +16,9 @@ const unwritten = (shape: Record<string, ConfigVar<unknown>>) =>
             // TELEGRAM_BOT_TOKEN may be absent outright, not merely written empty: it arrived
             // after deployments were already running with the names before it, and a boot that
             // refuses until an operator adds a name is an outage for a feature nobody enabled.
-            && variable.name !== 'TELEGRAM_BOT_TOKEN')
+            // The TON names arrived the same way, after the same deployments.
+            && variable.name !== 'TELEGRAM_BOT_TOKEN'
+            && !variable.name.startsWith('TON_'))
         .map((variable) => `  - ${ variable.name } is required and missing (write it empty to leave its feature off)`);
 
 export const SECRET_LEAST = 32;
@@ -172,7 +174,21 @@ export function loadServerConfig()
              * or not written at all, see `unwritten` - Telegram sign-in is off and every other
              * way in works as before.
              */
-            telegramBotToken: optional('TELEGRAM_BOT_TOKEN', { secret: true })
+            telegramBotToken: optional('TELEGRAM_BOT_TOKEN', { secret: true }),
+
+            /**
+             * Gram, the TON blockchain's coin, and the in-game balance it funds. The network
+             * is 'testnet' (the default while written empty) or 'mainnet'; a proof from the
+             * other network is refused, so test money and real money never meet in one
+             * ledger. The house wallet is where deposits land and withdrawals leave from -
+             * its ADDRESS only, never a key or a seed, which this server must never hold.
+             * Written empty, linking a wallet still works and no deposit address is shown.
+             * The api url reads the chain (a WalletTg key today, deposit detection later);
+             * empty takes the public endpoint for the network.
+             */
+            tonNetwork: optional('TON_NETWORK'),
+            tonHouseWallet: optional('TON_HOUSE_WALLET_ADDRESS'),
+            tonApiUrl: optional('TON_API_URL')
     };
 
     const missing = unwritten(shape);
@@ -195,6 +211,11 @@ export function loadServerConfig()
     }
 
     const invalid = metricsRefused(config.metricsToken);
+
+    if (!['', 'testnet', 'mainnet'].includes(config.tonNetwork))
+    {
+        invalid.push(`TON_NETWORK is '${ config.tonNetwork }', and has to be testnet, mainnet, or written empty for testnet.`);
+    }
 
     if (invalid.length > 0)
     {

@@ -113,5 +113,17 @@ export const vault: Pick<Dictionary, keyof typeof reference> = {
     'fair.chain.giving': 'Ставки ещё не вернули.',
     'fair.limits.title': 'Чего это не показывает',
     'fair.limits.dice': 'Сервер узнаёт сид, когда подписывается последний игрок, поэтому он всё ещё может отказаться блокировать игру, и все увидят, что блокировка не прошла; изменить бросок в заблокированной игре он не может. Ещё он может заранее вычислить каждый бросок, поэтому это показывает, что ни один бросок не изменён, но не то, что никто не узнал его заранее.',
-    'fair.limits.cards': 'Сервер узнаёт сид, когда подписывается последний игрок, поэтому он всё ещё может отказаться блокировать игру, и все увидят, что блокировка не прошла; изменить карту в заблокированной игре он не может. Карты сдаёт он, поэтому, как любой дилер, знает все закрытые карты, пока идёт игра. А теперь можно вычислить каждую карту, сданную в этой игре, включая руки, которые никто не показал.'
+    'fair.limits.cards': 'Сервер узнаёт сид, когда подписывается последний игрок, поэтому он всё ещё может отказаться блокировать игру, и все увидят, что блокировка не прошла; изменить карту в заблокированной игре он не может. Карты сдаёт он, поэтому, как любой дилер, знает все закрытые карты, пока идёт игра. А теперь можно вычислить каждую карту, сданную в этой игре, включая руки, которые никто не показал.',
+    'gram.title': 'Your Gram',
+    'gram.lead': 'Link your Telegram or TON wallet. Deposits and betting with Gram are coming; linking now proves the wallet is yours.',
+    'gram.balance': 'In-game balance',
+    'gram.testnet': 'Testnet — test Gram only, no real money.',
+    'gram.connect': 'Connect TON wallet',
+    'gram.connecting': 'Waiting for your wallet…',
+    'gram.linked': 'Wallet linked.',
+    'gram.failed': 'That wallet could not be linked. Try again.',
+    'gram.noProof': 'That wallet did not prove it is yours. Try another wallet.',
+    'gram.unreachable': 'The TON network could not be reached just now. Try again in a moment.',
+    'gram.house': 'House wallet'
+
 };

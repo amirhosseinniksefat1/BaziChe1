@@ -109,5 +109,17 @@ export const vault: Pick<Dictionary, keyof typeof reference> = {
     'fair.chain.giving': 'दाँव अभी लौटाए नहीं गए हैं।',
     'fair.limits.title': 'यह क्या नहीं दिखाता',
     'fair.limits.dice': 'आख़िरी खिलाड़ी के साइन करते ही सर्वर को सीड पता चल जाता है, इसलिए वह गेम लॉक करने से अब भी मना कर सकता है, और सबको लॉक फ़ेल होते दिखेगा; लॉक हो चुके गेम में वह कोई पासा नहीं बदल सकता। वह हर पासा फेंके जाने से पहले ही निकाल भी सकता है, इसलिए यह दिखाता है कि कोई पासा बदला नहीं गया, यह नहीं कि किसी को पहले से पता नहीं था।',
-    'fair.limits.cards': 'आख़िरी खिलाड़ी के साइन करते ही सर्वर को सीड पता चल जाता है, इसलिए वह गेम लॉक करने से अब भी मना कर सकता है, और सबको लॉक फ़ेल होते दिखेगा; लॉक हो चुके गेम में वह कोई पत्ता नहीं बदल सकता। पत्ते वही बाँटता है, इसलिए गेम चलते समय उसे हर छिपा पत्ता पता होता है, जैसे किसी भी डीलर को। और इस गेम में बँटा हर पत्ता अब निकाला जा सकता है, उन हाथों समेत जो किसी ने नहीं दिखाए।'
+    'fair.limits.cards': 'आख़िरी खिलाड़ी के साइन करते ही सर्वर को सीड पता चल जाता है, इसलिए वह गेम लॉक करने से अब भी मना कर सकता है, और सबको लॉक फ़ेल होते दिखेगा; लॉक हो चुके गेम में वह कोई पत्ता नहीं बदल सकता। पत्ते वही बाँटता है, इसलिए गेम चलते समय उसे हर छिपा पत्ता पता होता है, जैसे किसी भी डीलर को। और इस गेम में बँटा हर पत्ता अब निकाला जा सकता है, उन हाथों समेत जो किसी ने नहीं दिखाए।',
+    'gram.title': 'Your Gram',
+    'gram.lead': 'Link your Telegram or TON wallet. Deposits and betting with Gram are coming; linking now proves the wallet is yours.',
+    'gram.balance': 'In-game balance',
+    'gram.testnet': 'Testnet — test Gram only, no real money.',
+    'gram.connect': 'Connect TON wallet',
+    'gram.connecting': 'Waiting for your wallet…',
+    'gram.linked': 'Wallet linked.',
+    'gram.failed': 'That wallet could not be linked. Try again.',
+    'gram.noProof': 'That wallet did not prove it is yours. Try another wallet.',
+    'gram.unreachable': 'The TON network could not be reached just now. Try again in a moment.',
+    'gram.house': 'House wallet'
+
 };

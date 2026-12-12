@@ -11,6 +11,7 @@ import Panel from '../../components/ui/panel.component.azeroth';
 import Skeleton from '../../components/ui/skeleton.component.azeroth';
 import Toggle from '../../components/ui/switch.component.azeroth';
 import DonationsHistory from '../../components/donate/donations-history.component.azeroth';
+import LazyGramPanel from '../../components/gram/lazy-gram-panel.component.azeroth';
 import LazyMarketPositions from '../../components/market/lazy-market-positions.component.azeroth';
 import VaultGames from '../../components/vault/vault-games.component.azeroth';
 import VaultMove, { type Deposits } from '../../components/vault/vault-move.component.azeroth';
@@ -167,6 +168,8 @@ export default component WalletPage()
 
     <Page width="narrow" label={ locale.t('vault.title') } onRefresh={ () => void vaults.refresh() }>
         <PageHeader title={ locale.t('vault.title') } lead={ locale.t('vault.lead') } />
+
+        <LazyGramPanel class="mb-6" />
 
         <Show when={ awaited }>
             <div class="flex flex-col gap-4" data-reading>

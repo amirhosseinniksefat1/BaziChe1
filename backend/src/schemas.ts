@@ -415,6 +415,63 @@ export type TelegramLaunchDiagnostic = Infer<typeof telegramLaunchDiagnostic>;
 
 export const telegramDiagnosticAck = object({});
 
+/**
+ * Gram: the TON wallet a player links, and the in-game balance it will fund.
+ *
+ * The balance is nanoGram as a decimal string, the way every amount here crosses the wire:
+ * a JSON number would round it. The address shown is the friendly spelling; the raw one
+ * rides beside it because that is what a deposit memo and an explorer agree on.
+ */
+export const gramState = object({
+    network: enumOf(['testnet', 'mainnet']),
+
+    /** The linked wallet, absent until a ton_proof links one. */
+    wallet: object({
+        address: string(),
+        rawAddress: string(),
+        walletVersion: string()
+    }).optional(),
+
+    /** Posted ledger balance, nanoGram. Zero until deposits land in a later phase. */
+    balanceNano: string(),
+
+    /** Where deposits will be sent, absent while no house wallet is configured. */
+    houseWallet: string().optional()
+});
+
+export type GramState = Infer<typeof gramState>;
+
+/** A single-use payload for the wallet to sign inside its ton_proof. */
+export const gramChallenge = object({
+    payload: string(),
+    expiresAt: string()
+});
+
+export type GramChallenge = Infer<typeof gramChallenge>;
+
+/**
+ * What TON Connect hands the page on connect, forwarded whole for the server to verify.
+ * Nothing in it is trusted: the proof's domain, timestamp, payload and signature, the
+ * address the stateInit derives, and the key inside that stateInit are all checked there.
+ */
+export const gramLinkInput = object({
+    address: string({ max: 128 }),
+    network: string({ max: 16, pattern: /^-?[0-9]+$/ }),
+    publicKey: string({ max: 64, pattern: /^[0-9a-fA-F]{64}$/ }).optional(),
+    proof: object({
+        timestamp: number(),
+        domain: object({
+            lengthBytes: number(),
+            value: string({ max: 128 })
+        }),
+        signature: string({ max: 256 }),
+        payload: string({ max: 128 }),
+        stateInit: string({ max: 8192 })
+    })
+});
+
+export type GramLinkInput = Infer<typeof gramLinkInput>;
+
 export const walletSignIn = object({
     address: string(),
     nonce: string(),

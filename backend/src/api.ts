@@ -268,6 +268,9 @@ import {
     telegramSignIn,
     telegramLaunchDiagnostic,
     telegramDiagnosticAck,
+    gramState,
+    gramChallenge,
+    gramLinkInput,
     socialGraph,
     suggestionList,
     walletSignIn,
@@ -949,6 +952,22 @@ export function buildApi(ports: Ports)
                 offChain(context.principal);
                 return ports.vault.reclaim(context.principal.userId, context.input.id);
             })
+        })),
+
+        /**
+         * Gram: the TON wallet linked by ton_proof, and the in-game balance it will fund.
+         * No `offChain` here, deliberately: a Telegram session is a guest session, and
+         * linking a Gram wallet is how it stops being wallet-less. Nothing moves yet -
+         * deposits, withdrawals and betting are later phases against the ledger.
+         */
+        gram: feature('/gram', [session], (routes) => ({
+            state: routes.get('/', { output: gramState }, (context) => ports.gram.state(context.principal.userId)),
+
+            challenge: routes.post('/challenge', { output: gramChallenge },
+                (context) => ports.gram.challenge(context.principal.userId)),
+
+            link: routes.post('/link', { input: gramLinkInput, output: gramState },
+                (context) => ports.gram.link(context.principal.userId, context.input))
         })),
 
         /**

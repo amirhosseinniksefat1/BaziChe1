@@ -50,6 +50,7 @@ import { GAME_SEEDS } from './db/seed-reference.ts';
 import { seatsOfMask } from './domains/stake/policy.ts';
 import { createStakeService, type StakeSweep } from './domains/stake/service.ts';
 import { createIdentityService } from './domains/identity/service.ts';
+import { createGramService } from './domains/gram/service.ts';
 import { createInviteService, noInvite } from './domains/invite/service.ts';
 import { isAdminAddress } from './domains/identity/admin.ts';
 import { createProfileSponsorship } from './domains/identity/sponsor.ts';
@@ -2362,6 +2363,14 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
     const nfts = createNftReader({ rpcUrl: config.rpcUrl, explorerApi: config.explorerApi });
 
 
+    const gram = createGramService(db, {
+        origin: config.origin,
+        network: config.tonNetwork === 'mainnet' ? 'mainnet' : 'testnet',
+        houseWallet: config.tonHouseWallet ?? '',
+        apiUrl: config.tonApiUrl ?? '',
+        note
+    });
+
     const identity = createIdentityService(db, {
         origin: config.origin,
         chainId: config.chainId,
@@ -2662,6 +2671,12 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
             withdraw: (me, amount) => stakes.withdraw(me, amount),
             games: (me, cursor) => stakes.games(me, cursor),
             reclaim: (me, escrowId) => stakes.reclaim(me, escrowId)
+        },
+
+        gram: {
+            state: (me) => gram.state(me),
+            challenge: (me) => gram.challenge(me),
+            link: (me, input) => gram.link(me, input)
         },
 
         invites: {

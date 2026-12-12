@@ -116,7 +116,10 @@ import type {
     RewardClaimAll,
     RewardActivity,
     RewardWithdraw,
-    TelegramLaunchDiagnostic
+    TelegramLaunchDiagnostic,
+    GramState,
+    GramChallenge,
+    GramLinkInput
 } from './schemas.ts';
 import type { Infer } from '@azerothjs/schema';
 import type { tournamentCreateInput, tournamentList, tournamentsQuery, AdminRate, adminRateInput, AdminTournament, AdminTournaments, TournamentDetail, adminTournamentRemove, adminTournamentSwitch, adminTournamentTime, adminTournamentsQuery, adminMinterInput, adminMinterSentInput, adminCampaignInput, adminCampaignMove, adminCampaignsQuery, adminRewardDecision, adminRewardsQuery, adminCheckClose, adminChecksQuery, adminClearInput, adminGameInput, adminLiftInput, adminNoticeEnd, adminNoticeInput, adminSeasonStart, adminMatchesQuery, adminLiveQuery, adminTablesQuery, adminNoteInput, adminPeopleQuery, adminReportsQuery, adminReviewInput, adminGiveInput, adminTakeInput, adminShopFeatureInput, adminShopItemInput, adminShopRepriceInput, adminShopOrdersQuery, adminShopRefundInput, adminSignOutInput, adminMinorInput, adminSuspendInput, adminVoidInput, adminCloseInput, matchEvent, shopBalance, shopEarnings, shopOrders, staffInput, staffLogQuery } from './schemas.ts';
@@ -1136,6 +1139,15 @@ export interface RewardPort
     activity(me: string): Promise<RewardActivity>;
 }
 
+export interface GramPort
+{
+    /** The linked TON wallet and the posted Gram balance. A guest session may read it: a
+     *  Telegram account is a guest session, and it is exactly who links a Gram wallet. */
+    state(me: string): Promise<GramState>;
+    challenge(me: string): Promise<GramChallenge>;
+    link(me: string, input: GramLinkInput): Promise<GramState>;
+}
+
 export interface Ports
 {
     meta: MetaPort;
@@ -1154,6 +1166,7 @@ export interface Ports
     chat: ChatPort;
     chain: ChainPort;
     vault: VaultPort;
+    gram: GramPort;
     invites: InvitePort;
     reward: RewardPort;
     shop: ShopPort;

@@ -109,5 +109,17 @@ export const vault: Pick<Dictionary, keyof typeof reference> = {
     'fair.chain.giving': 'Bahisler henüz iade edilmedi.',
     'fair.limits.title': 'Bunun göstermedikleri',
     'fair.limits.dice': 'Sunucu tohumu son oyuncu imzaladığında öğrenir; yani bir oyunu kilitlemeyi yine de reddedebilir ve herkes kilidin başarısız olduğunu görür. Kilitlediği bir oyunda zarı değiştiremez. Ama her zarı atılmadan önce hesaplayabilir; yani bu sayfa hiçbir zarın değiştirilmediğini gösterir, kimsenin bir zarı önceden duymadığını değil.',
-    'fair.limits.cards': 'Sunucu tohumu son oyuncu imzaladığında öğrenir; yani bir oyunu kilitlemeyi yine de reddedebilir ve herkes kilidin başarısız olduğunu görür. Kilitlediği bir oyunda kartı değiştiremez. Kartları o dağıttığı için, her krupiye gibi, oyun sürerken bütün kapalı kartları bilir. Ve bu oyunda dağıtılan her kart artık hesaplanabilir; kimsenin göstermediği eller de dahil.'
+    'fair.limits.cards': 'Sunucu tohumu son oyuncu imzaladığında öğrenir; yani bir oyunu kilitlemeyi yine de reddedebilir ve herkes kilidin başarısız olduğunu görür. Kilitlediği bir oyunda kartı değiştiremez. Kartları o dağıttığı için, her krupiye gibi, oyun sürerken bütün kapalı kartları bilir. Ve bu oyunda dağıtılan her kart artık hesaplanabilir; kimsenin göstermediği eller de dahil.',
+    'gram.title': 'Your Gram',
+    'gram.lead': 'Link your Telegram or TON wallet. Deposits and betting with Gram are coming; linking now proves the wallet is yours.',
+    'gram.balance': 'In-game balance',
+    'gram.testnet': 'Testnet — test Gram only, no real money.',
+    'gram.connect': 'Connect TON wallet',
+    'gram.connecting': 'Waiting for your wallet…',
+    'gram.linked': 'Wallet linked.',
+    'gram.failed': 'That wallet could not be linked. Try again.',
+    'gram.noProof': 'That wallet did not prove it is yours. Try another wallet.',
+    'gram.unreachable': 'The TON network could not be reached just now. Try again in a moment.',
+    'gram.house': 'House wallet'
+
 };

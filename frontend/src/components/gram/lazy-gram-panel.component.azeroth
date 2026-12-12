@@ -1,0 +1,24 @@
+import { Dynamic, type MountNode } from 'azerothjs';
+
+type Panel = (props: { class?: string }) => MountNode;
+
+/** The wallet page's Gram panel, fetched after the page is drawn, TON Connect kit and all. */
+export default component LazyGramPanel(props: { class?: string })
+{
+    let Panel: Panel | null = null;
+
+    state loaded = false;
+
+    mount
+    {
+        void import('./gram-panel.component.azeroth').then((module) =>
+        {
+            Panel = module.default as Panel;
+            loaded = true;
+        }, () => undefined);
+    }
+
+    <Show when={ loaded }>
+        { () => <Dynamic component={ Panel! } props={ () => ({ class: props.class }) } /> }
+    </Show>
+}

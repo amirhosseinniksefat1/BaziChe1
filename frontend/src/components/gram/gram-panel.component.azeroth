@@ -1,0 +1,180 @@
+import { ApiError, client, type GramState } from '../../api.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+import { useToasts } from '../../stores/toasts.store.ts';
+import Button from '../ui/button.component.azeroth';
+import Panel from '../ui/panel.component.azeroth';
+import Skeleton from '../ui/skeleton.component.azeroth';
+
+/**
+ * Gram: link a TON wallet by TON Connect, and read the in-game balance.
+ *
+ * The TON Connect UI kit is imported dynamically on the connect click and nowhere else:
+ * it is megabytes of wallet-picker that a reader who never links a wallet must not pay
+ * for, and the landing bundle budget has no room for it at any price. This whole panel
+ * sits behind a lazy wrapper for the same reason.
+ *
+ * Linking is a proof, not a payment: the server issues a single-use payload, the wallet
+ * signs it inside `ton_proof` as it connects, and the server verifies domain, freshness
+ * and signature against the key inside the wallet's stateInit before binding the address
+ * to this account. A restored TON Connect session carries no fresh proof, so a wallet
+ * the kit remembers is disconnected first and connected again under a new challenge.
+ */
+export default component GramPanel(props: { class?: string })
+{
+    const locale = useLocale();
+    const toasts = useToasts();
+
+    state held: GramState | null = null;
+
+    state loading = true;
+
+    state connecting = false;
+
+    derived wallet = held?.wallet ?? null;
+
+    derived balance = (() =>
+    {
+        const nano = BigInt(held?.balanceNano ?? '0');
+        const whole = nano / 1_000_000_000n;
+        const fraction = (nano % 1_000_000_000n).toString().padStart(9, '0').replace(/0+$/, '');
+        return fraction === '' ? whole.toString() : `${ whole }.${ fraction }`;
+    })();
+
+    derived short = wallet === null ? '' : `${ wallet.address.slice(0, 6) }…${ wallet.address.slice(-4) }`;
+
+    mount
+    {
+        let live = true;
+        void client.gram.state().then((state) =>
+        {
+            if (live)
+            {
+                held = state;
+                loading = false;
+            }
+        }, () =>
+        {
+            if (live)
+            {
+                loading = false;
+            }
+        });
+        return () =>
+        {
+            live = false;
+        };
+    }
+
+    const connect = async () =>
+    {
+        if (connecting || held === null)
+        {
+            return;
+        }
+        connecting = true;
+
+        try
+        {
+            const [{ TonConnectUI }, challenge] = await Promise.all([
+                import('@tonconnect/ui'),
+                client.gram.challenge()
+            ]);
+
+            const ui = new TonConnectUI({
+                manifestUrl: `${ window.location.origin }/tonconnect-manifest.json`,
+                analytics: { mode: 'off' }
+            });
+            ui.setConnectionNetwork(held.network === 'mainnet' ? '-239' : '-3');
+            await ui.connectionRestored;
+            if (ui.connected)
+            {
+                await ui.disconnect();
+            }
+            ui.setConnectRequestParameters({ state: 'ready', value: { tonProof: challenge.payload } });
+
+            const linked = await new Promise<GramState>((resolve, reject) =>
+            {
+                const unsubscribe = ui.onStatusChange((connected) =>
+                {
+                    if (connected === null)
+                    {
+                        return;
+                    }
+                    unsubscribe();
+                    const proof = connected.connectItems?.tonProof;
+                    if (proof === undefined || !('proof' in proof))
+                    {
+                        reject(new Error('no-proof'));
+                        return;
+                    }
+                    void client.gram.link({
+                        input: {
+                            address: connected.account.address,
+                            network: connected.account.chain,
+                            ...(connected.account.publicKey === undefined
+                                ? {}
+                                : { publicKey: connected.account.publicKey }),
+                            proof: {
+                                timestamp: proof.proof.timestamp,
+                                domain: proof.proof.domain,
+                                signature: proof.proof.signature,
+                                payload: proof.proof.payload,
+                                stateInit: connected.account.walletStateInit
+                            }
+                        }
+                    }).then(resolve, reject);
+                }, reject);
+
+                void ui.openModal().catch(reject);
+            });
+
+            held = linked;
+            toasts.show({ kind: 'success', text: locale.t('gram.linked') });
+        }
+        catch (error)
+        {
+            const said = error instanceof ApiError && error.code === 'ton-unreachable'
+                ? 'gram.unreachable'
+                : error instanceof Error && error.message === 'no-proof'
+                    ? 'gram.noProof'
+                    : 'gram.failed';
+            toasts.show({ kind: 'error', text: locale.t(said) });
+        }
+        finally
+        {
+            connecting = false;
+        }
+    };
+
+    <Panel section stack="md" labelledBy="gram-title" class={ props.class }>
+        <h2 id="gram-title" class="text-ui-lg font-semibold text-text">{ locale.t('gram.title') }</h2>
+        <p class="text-ui-base text-muted">{ locale.t('gram.lead') }</p>
+
+        <Show when={ loading }>
+            <Skeleton lines={ 2 } class="rounded-panel border border-line bg-field p-4" />
+        </Show>
+
+        <Show when={ !loading && held !== null }>
+            <dl class="divide-y divide-line rounded-panel border border-line bg-field">
+                <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                    <dt class="text-ui-sm text-muted">{ locale.t('gram.balance') }</dt>
+                    <dd class="text-ui-2xl font-bold text-text"><span class="tally">{ balance }</span> GRAM</dd>
+                </div>
+                <Show when={ wallet !== null }>
+                    <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                        <dt class="text-ui-sm text-muted">{ locale.t('wallet.address') }</dt>
+                        <dd class="text-ui-md font-semibold text-text" title={ wallet?.address }>{ short }</dd>
+                    </div>
+                </Show>
+            </dl>
+
+            <Show when={ held?.network === 'testnet' }>
+                <p class="text-ui-sm text-muted">{ locale.t('gram.testnet') }</p>
+            </Show>
+
+            <Button variant="primary" class="self-start" loading={ connecting } onClick={ () => void connect() }>
+                { locale.t(connecting ? 'gram.connecting' : 'gram.connect') }
+            </Button>
+        </Show>
+    </Panel>
+}

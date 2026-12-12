@@ -111,5 +111,17 @@ export const vault: Pick<Dictionary, keyof typeof reference> = {
     'fair.chain.giving': 'Las apuestas aún no se han devuelto.',
     'fair.limits.title': 'Lo que esto no demuestra',
     'fair.limits.dice': 'El servidor conoce la semilla cuando firma el último jugador, así que aún podría negarse a bloquear una partida, y todos verían fallar el bloqueo; lo que no puede es cambiar una tirada en una partida que bloqueó. También puede calcular cada tirada antes de que se lance, así que esto demuestra que ninguna tirada se cambió, no que nadie la supiera de antemano.',
-    'fair.limits.cards': 'El servidor conoce la semilla cuando firma el último jugador, así que aún podría negarse a bloquear una partida, y todos verían fallar el bloqueo; lo que no puede es cambiar una carta en una partida que bloqueó. Él reparte las cartas, así que conoce cada carta oculta mientras dura la partida, como cualquier crupier. Y ahora se puede calcular cada carta repartida en esta partida, incluidas las manos que nadie enseñó.'
+    'fair.limits.cards': 'El servidor conoce la semilla cuando firma el último jugador, así que aún podría negarse a bloquear una partida, y todos verían fallar el bloqueo; lo que no puede es cambiar una carta en una partida que bloqueó. Él reparte las cartas, así que conoce cada carta oculta mientras dura la partida, como cualquier crupier. Y ahora se puede calcular cada carta repartida en esta partida, incluidas las manos que nadie enseñó.',
+    'gram.title': 'Your Gram',
+    'gram.lead': 'Link your Telegram or TON wallet. Deposits and betting with Gram are coming; linking now proves the wallet is yours.',
+    'gram.balance': 'In-game balance',
+    'gram.testnet': 'Testnet — test Gram only, no real money.',
+    'gram.connect': 'Connect TON wallet',
+    'gram.connecting': 'Waiting for your wallet…',
+    'gram.linked': 'Wallet linked.',
+    'gram.failed': 'That wallet could not be linked. Try again.',
+    'gram.noProof': 'That wallet did not prove it is yours. Try another wallet.',
+    'gram.unreachable': 'The TON network could not be reached just now. Try again in a moment.',
+    'gram.house': 'House wallet'
+
 };
