@@ -124,6 +124,21 @@ export const vault: Pick<Dictionary, keyof typeof reference> = {
     'gram.failed': 'That wallet could not be linked. Try again.',
     'gram.noProof': 'That wallet did not prove it is yours. Try another wallet.',
     'gram.unreachable': 'The TON network could not be reached just now. Try again in a moment.',
-    'gram.house': 'House wallet'
+    'gram.house': 'House wallet',
+    'gram.pending': 'Deposit on its way',
+    'gram.deposit': 'Deposit Gram',
+    'gram.depositLead': 'Send Gram to the house wallet with your memo as the comment. Your balance is credited once the transfer is confirmed.',
+    'gram.memo': 'Your memo',
+    'gram.copyHouse': 'Copy house address',
+    'gram.copyMemo': 'Copy memo',
+    'gram.copied': 'Copied.',
+    'gram.amount': 'Amount (GRAM)',
+    'gram.depositNow': 'Deposit with wallet',
+    'gram.depositing': 'Waiting for your wallet…',
+    'gram.checkDeposit': 'Check deposit',
+    'gram.depositSent': 'Deposit sent. It credits after confirmation.',
+    'gram.depositFailed': 'That deposit was not sent. Try again.',
+    'gram.depositTooSmall': 'That amount is below the minimum deposit.',
+    'gram.depositUnavailable': 'Deposits are not open yet.'
 
 };

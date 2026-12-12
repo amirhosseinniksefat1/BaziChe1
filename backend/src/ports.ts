@@ -119,6 +119,7 @@ import type {
     TelegramLaunchDiagnostic,
     GramState,
     GramChallenge,
+    GramDepositInfo,
     GramLinkInput
 } from './schemas.ts';
 import type { Infer } from '@azerothjs/schema';
@@ -1146,6 +1147,13 @@ export interface GramPort
     state(me: string): Promise<GramState>;
     challenge(me: string): Promise<GramChallenge>;
     link(me: string, input: GramLinkInput): Promise<GramState>;
+
+    /** Where this account sends a deposit, and the memo that credits it. Unavailable
+     *  while no house wallet is configured. */
+    depositInfo(me: string): Promise<GramDepositInfo>;
+
+    /** Scan the house wallet now and answer with the refreshed state. */
+    checkDeposits(me: string): Promise<GramState>;
 }
 
 export interface Ports

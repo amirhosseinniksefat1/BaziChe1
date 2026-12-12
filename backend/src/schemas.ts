@@ -432,8 +432,11 @@ export const gramState = object({
         walletVersion: string()
     }).optional(),
 
-    /** Posted ledger balance, nanoGram. Zero until deposits land in a later phase. */
+    /** Posted ledger balance, nanoGram. */
     balanceNano: string(),
+
+    /** Deposits seen on chain but not yet posted, nanoGram. */
+    pendingNano: string(),
 
     /** Where deposits will be sent, absent while no house wallet is configured. */
     houseWallet: string().optional()
@@ -448,6 +451,21 @@ export const gramChallenge = object({
 });
 
 export type GramChallenge = Infer<typeof gramChallenge>;
+
+/**
+ * How this account deposits: the house address and the memo that attributes a transfer
+ * to it. `available` is false while no house wallet is configured, and then neither
+ * address nor memo is present - there is nowhere safe to send money.
+ */
+export const gramDepositInfo = object({
+    network: enumOf(['testnet', 'mainnet']),
+    available: boolean(),
+    houseWallet: string().optional(),
+    memo: string().optional(),
+    minDepositNano: string()
+});
+
+export type GramDepositInfo = Infer<typeof gramDepositInfo>;
 
 /**
  * What TON Connect hands the page on connect, forwarded whole for the server to verify.

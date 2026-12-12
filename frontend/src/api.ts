@@ -114,6 +114,7 @@ export type {
     VaultGames,
     VaultState,
     GramState,
+    GramDepositInfo,
     VoiceChatState,
     WalletCall
 } from '../../backend/src/schemas.ts';

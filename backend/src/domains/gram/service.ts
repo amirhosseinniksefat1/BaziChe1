@@ -1,9 +1,10 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 import { ConflictError, HttpError, UnauthorizedError } from '@azerothjs/http';
 import type { DataSource } from 'typeorm';
 
 import { rowsOf } from '../../lib/rows.ts';
+import { tonApiTransferReader, type HouseTransferReader } from './deposits.ts';
 import {
     tonAddressFriendly,
     tonAddressRaw,
@@ -16,12 +17,20 @@ import {
 } from './ton-proof.ts';
 
 /**
- * Gram phase 1: link a TON wallet to the signed-in account, and read the balance.
+ * Gram: link a TON wallet to the signed-in account, read the balance, and credit
+ * deposits that arrive at the house wallet.
  *
- * No money moves here. Deposits (chain -> ledger), withdrawals and betting are later
- * phases against the ledger in `gram-ledger-entry.entity.ts`, whose header is the design.
- * What this phase must get right is the binding: the address a deposit will later be
- * credited to is proved, by ton_proof, to belong to the account that linked it.
+ * Phase 1 got the binding right: the address a deposit is credited to is proved, by
+ * ton_proof, to belong to the account that linked it. Phase 2 (this file's deposit
+ * half) scans the house wallet, attributes each incoming transfer by the player's
+ * memo code - or, memo-less, by the linked wallet it came from - and writes the
+ * double-entry pair the ledger header in `gram-ledger-entry.entity.ts` describes.
+ * Withdrawals and betting are later phases against the same ledger.
+ *
+ * A deposit is pending on first sight and posted once the transaction is older than
+ * the confirmation window. TON has no reorgs once a transaction is in a masterchain
+ * block, which TonAPI indexing already implies; the window is belt-and-braces against
+ * an indexer showing a transaction the chain later bounces, and it is short.
  */
 
 /** Five minutes, like every other signature challenge here. */
@@ -36,6 +45,12 @@ export interface GramConfig
     houseWallet: string;
     /** Chain-read endpoint override, or '' for the public one for the network. */
     apiUrl: string;
+    /** TonAPI key for deposit scanning, or '' for the public rate limit. */
+    apiKey?: string;
+    /** Smallest deposit credited, nanoGram. Below it a transfer is dust and ignored. */
+    minDepositNano?: bigint;
+    /** Age a deposit transaction must reach before its pair posts. */
+    confirmSeconds?: number;
     note?: (event: string, fields: Record<string, unknown>, level?: 'info' | 'warn') => void;
 }
 
@@ -51,7 +66,29 @@ export interface GramStateView
     network: TonNetwork;
     wallet?: GramWalletView;
     balanceNano: string;
+    /** Deposits seen but not yet posted, nanoGram. */
+    pendingNano: string;
     houseWallet?: string;
+}
+
+export interface GramDepositInfoView
+{
+    network: TonNetwork;
+    /** False while no house wallet is configured: deposits are off, nothing is shown. */
+    available: boolean;
+    houseWallet?: string;
+    /** This account's memo. A transfer to the house carrying it credits this account. */
+    memo?: string;
+    minDepositNano: string;
+}
+
+export interface GramDepositSweep
+{
+    available: boolean;
+    scanned: number;
+    credited: number;
+    posted: number;
+    ignored: number;
 }
 
 interface WalletRow
@@ -63,12 +100,21 @@ interface WalletRow
 
 const payloadHash = (payload: string): string => createHash('sha256').update(payload).digest('hex');
 
+const MEMO_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+const newMemo = (): string =>
+    `baziche-${ [...randomBytes(12)].map((byte) => MEMO_ALPHABET[byte % MEMO_ALPHABET.length]).join('') }`;
+
 export function createGramService(
     db: DataSource,
     config: GramConfig,
-    readWalletTgKey: WalletTgKeyReader = walletTgKeyReader(tonApiEndpoint(config.network, config.apiUrl))
+    readWalletTgKey: WalletTgKeyReader = walletTgKeyReader(tonApiEndpoint(config.network, config.apiUrl)),
+    readTransfers: HouseTransferReader = tonApiTransferReader(config.network, config.apiKey ?? ''),
+    nowSeconds: () => number = () => Math.floor(Date.now() / 1000)
 )
 {
+    const minDepositNano = config.minDepositNano ?? 10_000_000n;
+    const confirmSeconds = config.confirmSeconds ?? 30;
     const domain = new URL(config.origin).host;
     const houseRaw = config.houseWallet === '' ? null : tonAddressRaw(config.houseWallet);
 
@@ -96,8 +142,11 @@ export function createGramService(
                 [userId, config.network]
             );
             const balances = await db.query(
-                `select coalesce(sum(delta_nano), 0)::text as balance from gram_ledger
-                 where network = $1 and account_key = $2 and status = 'posted'`,
+                `select
+                    coalesce(sum(delta_nano) filter (where status = 'posted'), 0)::text as balance,
+                    coalesce(sum(delta_nano) filter (where status = 'pending'), 0)::text as pending
+                 from gram_ledger
+                 where network = $1 and account_key = $2 and status in ('posted', 'pending')`,
                 [config.network, `user:${ userId }`]
             );
             const wallet = rowsOf<WalletRow>(wallets)[0];
@@ -106,6 +155,7 @@ export function createGramService(
                 network: config.network,
                 ...(wallet === undefined ? {} : { wallet: view(wallet) }),
                 balanceNano: rowsOf<{ balance: string }>(balances)[0]?.balance ?? '0',
+                pendingNano: rowsOf<{ pending: string }>(balances)[0]?.pending ?? '0',
                 ...(houseRaw === null ? {} : { houseWallet: tonAddressFriendly(houseRaw, config.network) })
             };
         },
@@ -197,6 +247,169 @@ export function createGramService(
             }
 
             config.note?.('gram wallet linked', { network: config.network, walletVersion: verdict.walletVersion });
+            return this.state(userId);
+        },
+
+        /**
+         * Where and how this account deposits: the house address and its own memo code,
+         * created on first ask and stable after. While no house wallet is configured the
+         * answer is a plain unavailable - no address, no memo, nothing to send money to.
+         */
+        async depositInfo(userId: string): Promise<GramDepositInfoView>
+        {
+            if (houseRaw === null)
+            {
+                return { network: config.network, available: false, minDepositNano: minDepositNano.toString() };
+            }
+            for (let attempt = 0; attempt < 5; attempt += 1)
+            {
+                await db.query(
+                    `insert into gram_deposit_codes (user_id, network, code) values ($1, $2, $3)
+                     on conflict do nothing`,
+                    [userId, config.network, newMemo()]
+                );
+                const held = await db.query(
+                    `select code from gram_deposit_codes where user_id = $1 and network = $2`,
+                    [userId, config.network]
+                );
+                const code = rowsOf<{ code: string }>(held)[0]?.code;
+                if (code !== undefined)
+                {
+                    return {
+                        network: config.network,
+                        available: true,
+                        houseWallet: tonAddressFriendly(houseRaw, config.network),
+                        memo: code,
+                        minDepositNano: minDepositNano.toString()
+                    };
+                }
+                // The insert lost to a code collision, not to this account's own row: retry.
+            }
+            throw new HttpError(503, 'Deposit details could not be prepared. Try again in a moment.', {
+                code: 'ton-unreachable',
+                expose: true
+            });
+        },
+
+        /**
+         * One scan of the house wallet: attribute, credit pending, post what is old
+         * enough. Safe to run from the poll loop and from a player's refresh at once -
+         * the ledger's unique idempotency key is what a double scan meets, and posting
+         * is a conditional update only a still-pending pair matches.
+         */
+        async sweepDeposits(): Promise<GramDepositSweep>
+        {
+            if (houseRaw === null)
+            {
+                return { available: false, scanned: 0, credited: 0, posted: 0, ignored: 0 };
+            }
+
+            // Pairs first seen a while ago post even if their transaction has since
+            // fallen out of the reader's newest page.
+            const aged = await db.query(
+                `update gram_ledger set status = 'posted', posted_at = now()
+                 where network = $1 and kind = 'deposit' and status = 'pending'
+                   and created_at < now() - ($2 || ' seconds')::interval
+                 returning pair_id`,
+                [config.network, String(confirmSeconds)]
+            );
+            let posted = new Set(rowsOf<{ pair_id: string }>(aged).map((row) => row.pair_id)).size;
+
+            const transfers = await readTransfers(houseRaw);
+            let credited = 0;
+            let ignored = 0;
+
+            for (const transfer of transfers)
+            {
+                if (transfer.destination !== houseRaw || transfer.source === houseRaw
+                    || transfer.bounced || !transfer.success || transfer.valueNano < minDepositNano)
+                {
+                    ignored += 1;
+                    continue;
+                }
+
+                // Memo first: it names the account whoever sent it. No memo, the linked
+                // wallet it came from names the account. A memo matching nobody is
+                // ignored even from a linked wallet - guessing would credit wrongly.
+                let userId: string | undefined;
+                if (transfer.comment !== '')
+                {
+                    const held = await db.query(
+                        `select user_id from gram_deposit_codes where network = $1 and code = $2`,
+                        [config.network, transfer.comment]
+                    );
+                    userId = rowsOf<{ user_id: string }>(held)[0]?.user_id;
+                }
+                else
+                {
+                    const held = await db.query(
+                        `select user_id from gram_wallets where network = $1 and address = $2`,
+                        [config.network, transfer.source]
+                    );
+                    userId = rowsOf<{ user_id: string }>(held)[0]?.user_id;
+                }
+                if (userId === undefined)
+                {
+                    ignored += 1;
+                    continue;
+                }
+
+                const key = `deposit:${ config.network }:${ transfer.hash }`;
+                const inserted = await db.query(
+                    `insert into gram_ledger
+                        (pair_id, network, account_key, user_id, kind, status, delta_nano, idempotency_key, reference)
+                     values
+                        ($1, $2, $3, $4, 'deposit', 'pending', $5, $6, $7),
+                        ($1, $2, 'house', null, 'deposit', 'pending', $8, $9, $7)
+                     on conflict (idempotency_key) do nothing
+                     returning id`,
+                    [
+                        randomUUID(), config.network, `user:${ userId }`, userId,
+                        transfer.valueNano.toString(), key, transfer.hash,
+                        (-transfer.valueNano).toString(), `${ key }:house`
+                    ]
+                );
+                if (rowsOf(inserted).length > 0)
+                {
+                    credited += 1;
+                    config.note?.('gram deposit seen', { network: config.network, amountNano: transfer.valueNano.toString() });
+                }
+
+                if (nowSeconds() - transfer.utime >= confirmSeconds)
+                {
+                    const done = await db.query(
+                        `update gram_ledger set status = 'posted', posted_at = now()
+                         where status = 'pending'
+                           and pair_id = (select pair_id from gram_ledger where idempotency_key = $1)
+                         returning pair_id`,
+                        [key]
+                    );
+                    if (rowsOf(done).length > 0)
+                    {
+                        posted += 1;
+                        config.note?.('gram deposit posted', { network: config.network, amountNano: transfer.valueNano.toString() });
+                    }
+                }
+            }
+
+            return { available: true, scanned: transfers.length, credited, posted, ignored };
+        },
+
+        /** A player asking "has my deposit landed?": scan now, then answer with the state. */
+        async checkDeposits(userId: string): Promise<GramStateView>
+        {
+            try
+            {
+                await this.sweepDeposits();
+            }
+            catch (error)
+            {
+                config.note?.('gram deposit scan failed', { reason: error instanceof Error ? error.message : 'unknown' }, 'warn');
+                throw new HttpError(503, 'The TON network could not be reached to check deposits. Try again in a moment.', {
+                    code: 'ton-unreachable',
+                    expose: true
+                });
+            }
             return this.state(userId);
         }
     };

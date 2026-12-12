@@ -387,6 +387,31 @@ const suspensions = setInterval(() =>
 
 suspensions.unref();
 
+/**
+ * Gram deposits: scan the house wallet and credit what arrived. Inert while no house
+ * wallet is configured (the sweep answers unavailable without touching the chain),
+ * and TON_DEPOSIT_POLL_SECONDS=0 leaves only the player's own refresh button.
+ */
+const GRAM_DEPOSIT_POLL_MS = (config.tonDepositPollSeconds === '' ? 15 : Number(config.tonDepositPollSeconds)) * 1000;
+
+if (GRAM_DEPOSIT_POLL_MS > 0)
+{
+    const gramDeposits = setInterval(() =>
+    {
+        void ports.jobs.sweepGramDeposits()
+            .then((sweep) =>
+            {
+                if (sweep.credited > 0 || sweep.posted > 0)
+                {
+                    log.info('gram deposits swept', { credited: sweep.credited, posted: sweep.posted });
+                }
+            })
+            .catch((error: unknown) => log.error('gram deposit sweep failed', { error }));
+    }, GRAM_DEPOSIT_POLL_MS);
+
+    gramDeposits.unref();
+}
+
 const TIDY_MS = 24 * 60 * 60 * 1000;
 
 const tidyNow = () =>

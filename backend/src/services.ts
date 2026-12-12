@@ -186,6 +186,9 @@ export interface Services extends Ports
         sweepStakes(forMs: number): Promise<StakeSweep>;
         sweepShop(forMs: number): Promise<ShopSweep>;
         sweepDonations(forMs: number): Promise<DonateSweep>;
+
+        /** One house-wallet scan crediting Gram deposits; inert while no house wallet is set. */
+        sweepGramDeposits(): Promise<import('./domains/gram/service.ts').GramDepositSweep>;
         sweepMarkets(forMs: number): Promise<MarketSweep>;
         sweepRewards(forMs: number): Promise<import('./domains/reward/payout.ts').RewardPayoutSweep>;
 
@@ -212,6 +215,20 @@ export interface Services extends Ports
 
     pulse(): Promise<Pulse>;
 }
+
+/** A Gram decimal from configuration as nanoGram; empty takes the 0.01 default. */
+const gramToNano = (text: string): bigint =>
+{
+    if (text === '')
+    {
+        return 10_000_000n;
+    }
+    const [whole, fraction = ''] = text.split('.');
+    return BigInt(whole) * 1_000_000_000n + BigInt(fraction.padEnd(9, '0') || '0');
+};
+
+/** A seconds count from configuration; empty takes the default. */
+const secondsOr = (text: string, fallback: number): number => text === '' ? fallback : Number(text);
 
 const PUSH_AT_ONCE = 64;
 
@@ -2368,6 +2385,9 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         network: config.tonNetwork === 'mainnet' ? 'mainnet' : 'testnet',
         houseWallet: config.tonHouseWallet ?? '',
         apiUrl: config.tonApiUrl ?? '',
+        apiKey: config.tonApiKey ?? '',
+        minDepositNano: gramToNano(config.tonDepositMinGram ?? ''),
+        confirmSeconds: secondsOr(config.tonDepositConfirmSeconds ?? '', 30),
         note
     });
 
@@ -2481,6 +2501,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
             sweepStakes: (forMs) => stakes.sweep(forMs),
             sweepShop: (forMs) => orders.sweep(forMs),
             sweepDonations: (forMs) => donations.sweep(forMs),
+            sweepGramDeposits: () => gram.sweepDeposits(),
             sweepMarkets: (forMs) => markets.sweep(forMs),
             sweepRewards: (forMs) => reward.sweep(forMs),
             sweepNfts: () => mirror.pass(),
@@ -2676,7 +2697,9 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         gram: {
             state: (me) => gram.state(me),
             challenge: (me) => gram.challenge(me),
-            link: (me, input) => gram.link(me, input)
+            link: (me, input) => gram.link(me, input),
+            depositInfo: (me) => gram.depositInfo(me),
+            checkDeposits: (me) => gram.checkDeposits(me)
         },
 
         invites: {

@@ -270,6 +270,7 @@ import {
     telegramDiagnosticAck,
     gramState,
     gramChallenge,
+    gramDepositInfo,
     gramLinkInput,
     socialGraph,
     suggestionList,
@@ -967,7 +968,13 @@ export function buildApi(ports: Ports)
                 (context) => ports.gram.challenge(context.principal.userId)),
 
             link: routes.post('/link', { input: gramLinkInput, output: gramState },
-                (context) => ports.gram.link(context.principal.userId, context.input))
+                (context) => ports.gram.link(context.principal.userId, context.input)),
+
+            depositInfo: routes.get('/deposit-info', { output: gramDepositInfo },
+                (context) => ports.gram.depositInfo(context.principal.userId)),
+
+            depositCheck: routes.post('/deposit-check', { output: gramState },
+                (context) => ports.gram.checkDeposits(context.principal.userId))
         })),
 
         /**

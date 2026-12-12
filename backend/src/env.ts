@@ -188,7 +188,20 @@ export function loadServerConfig()
              */
             tonNetwork: optional('TON_NETWORK'),
             tonHouseWallet: optional('TON_HOUSE_WALLET_ADDRESS'),
-            tonApiUrl: optional('TON_API_URL')
+            tonApiUrl: optional('TON_API_URL'),
+
+            /**
+             * Deposit scanning. The poll is seconds between house-wallet scans (empty
+             * takes 15, 0 turns the loop off and leaves the player's refresh); the
+             * minimum is the smallest deposit credited, in whole Gram as a decimal
+             * (empty takes 0.01, below it a transfer is dust); the confirmation window
+             * is how old a deposit transaction must be before it posts (empty takes 30).
+             * The API key raises TonAPI's rate limits; empty uses the public limit.
+             */
+            tonDepositPollSeconds: optional('TON_DEPOSIT_POLL_SECONDS'),
+            tonDepositMinGram: optional('TON_DEPOSIT_MIN_GRAM'),
+            tonDepositConfirmSeconds: optional('TON_DEPOSIT_CONFIRM_SECONDS'),
+            tonApiKey: optional('TON_API_KEY', { secret: true })
     };
 
     const missing = unwritten(shape);
@@ -215,6 +228,22 @@ export function loadServerConfig()
     if (!['', 'testnet', 'mainnet'].includes(config.tonNetwork))
     {
         invalid.push(`TON_NETWORK is '${ config.tonNetwork }', and has to be testnet, mainnet, or written empty for testnet.`);
+    }
+
+    for (const [name, value] of [
+        ['TON_DEPOSIT_POLL_SECONDS', config.tonDepositPollSeconds],
+        ['TON_DEPOSIT_CONFIRM_SECONDS', config.tonDepositConfirmSeconds]
+    ] as const)
+    {
+        if (value !== '' && !/^[0-9]+$/.test(value))
+        {
+            invalid.push(`${ name } is '${ value }', and has to be a whole number of seconds or written empty.`);
+        }
+    }
+
+    if (config.tonDepositMinGram !== '' && !/^[0-9]+(\.[0-9]{1,9})?$/.test(config.tonDepositMinGram))
+    {
+        invalid.push(`TON_DEPOSIT_MIN_GRAM is '${ config.tonDepositMinGram }', and has to be a Gram amount like 0.01 or written empty.`);
     }
 
     if (invalid.length > 0)
