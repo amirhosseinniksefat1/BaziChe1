@@ -172,9 +172,15 @@ export default component GramPanel(props: { class?: string })
                 <p class="text-ui-sm text-muted">{ locale.t('gram.testnet') }</p>
             </Show>
 
-            <Button variant="primary" class="self-start" loading={ connecting } onClick={ () => void connect() }>
-                { locale.t(connecting ? 'gram.connecting' : 'gram.connect') }
-            </Button>
+            <Show when={ wallet === null }>
+                <Button variant="primary" class="self-start" loading={ connecting } onClick={ () => void connect() }>
+                    { locale.t(connecting ? 'gram.connecting' : 'gram.connect') }
+                </Button>
+            </Show>
+
+            <Show when={ wallet !== null }>
+                <p class="text-ui-sm text-muted">{ locale.t('gram.linked') }</p>
+            </Show>
         </Show>
     </Panel>
 }
