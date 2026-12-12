@@ -3,7 +3,7 @@ import { bootClient } from '@azerothjs/kit/client';
 import App from './App.azeroth';
 import { watchChunks } from './lib/chunks.ts';
 import { setRuntime } from './lib/runtime.ts';
-import { captureTelegramInitData } from './lib/session-token.ts';
+import { captureTelegramInitData } from './lib/telegram-capture.ts';
 import { isLocale, loadCatalogue } from './stores/locale.store.ts';
 
 // Before the router exists: a Telegram Mini App launch writes its signed initData into

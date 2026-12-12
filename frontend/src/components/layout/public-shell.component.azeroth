@@ -1,9 +1,7 @@
 import { Dynamic, type MountNode, Outlet, useNavigate } from 'azerothjs';
 
-import { looksLikeTelegramLaunch, telegramLaunchDiagnostic } from '../../lib/session-token.ts';
 import { useConnect } from '../../stores/connect.store.ts';
 import { useLocale } from '../../stores/locale.store.ts';
-import { useSession } from '../../stores/session.store.ts';
 import SiteFooter from './site-footer.component.azeroth';
 import SiteHeader from './site-header.component.azeroth';
 
@@ -25,12 +23,41 @@ export default component PublicShell(props: { children?: MountNode })
     // /auth/me. Inside Telegram the session is therefore loaded here, and a signed-in
     // launch goes straight to the lobby it opened the bot for. Outside Telegram the
     // landing page stays exactly as signed-out as it was.
+    //
+    // The session store is imported dynamically, and only for a Telegram launch: it pulls
+    // the API client in with it, and a static import put both in the landing page's
+    // initial bundle, over its budget. The launch check is therefore spelled out here
+    // rather than imported from session-token.ts - even its diagnostic helpers were
+    // enough to tip the initial bundle over. It mirrors looksLikeTelegramLaunch there:
+    // the bridge, launch parameters in the address, or the tab copy the inline capture
+    // in index.html and captureTelegramInitData in main.azeroth leave in sessionStorage
+    // (keys nura.telegram-init-data / nura.telegram-launch-params). The session store
+    // re-derives the full diagnostic once loaded; this only decides whether to load it.
     mount
     {
-        if (looksLikeTelegramLaunch(telegramLaunchDiagnostic()))
+        let telegramLaunch = false;
+        try
         {
-            void useSession().ready().then(() =>
+            telegramLaunch = typeof window !== 'undefined' && (
+                (window as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp !== undefined
+                || window.location.hash.includes('tgWebApp')
+                || window.location.search.includes('tgWebApp')
+                || sessionStorage.getItem('nura.telegram-init-data') !== null
+                || sessionStorage.getItem('nura.telegram-launch-params') !== null
+            );
+        }
+        catch
+        {
+            // A browser that refuses storage still has the bridge and the address,
+            // which the check above reads first - and a landing page must not break
+            // over a launch it cannot see.
+        }
+
+        if (telegramLaunch)
+        {
+            void import('../../stores/session.store.ts').then(async ({ useSession }) =>
             {
+                await useSession().ready();
                 if (useSession().signedIn())
                 {
                     navigate('/app');
