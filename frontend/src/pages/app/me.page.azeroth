@@ -12,7 +12,7 @@ import IconButton from '../../components/ui/icon-button.component.azeroth';
 import { COPY_CHIP } from '../../components/ui/variants.ts';
 import ShopChip from '../../components/shop/shop-chip.component.azeroth';
 import InviteChip from '../../components/social/invite-chip.component.azeroth';
-import LazyGramPanel from '../../components/gram/lazy-gram-panel.component.azeroth';
+import GramSummary from '../../components/gram/gram-summary.component.azeroth';
 import { client } from '../../api.ts';
 import Icon from '../../icons/icon.component.azeroth';
 import { shortAddress } from '../../lib/wallet.ts';
@@ -170,7 +170,7 @@ export default component MePage()
                         { () => <ChainFaceFailed onRetry={ retryChain } /> }
                     </Show>
 
-                    <LazyGramPanel />
+                    <GramSummary />
 
                     <div class="hidden flex-wrap gap-3 has-[*]:flex">
                         <ShopChip class="min-w-0 flex-[1_1_18rem]" />

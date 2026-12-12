@@ -412,6 +412,32 @@ if (GRAM_DEPOSIT_POLL_MS > 0)
     gramDeposits.unref();
 }
 
+/**
+ * Gram withdrawal recovery: sends what never broadcast, resolves what did
+ * against the chain, and reverses only what provably never landed. Runs
+ * whether or not deposits poll, and once soon after boot - a restart is
+ * exactly when pending withdrawals need resolving.
+ */
+const gramWithdrawals = setInterval(() =>
+{
+    void ports.jobs.sweepGramWithdrawals()
+        .then((sweep) =>
+        {
+            if (sweep.sent > 0 || sweep.failed > 0)
+            {
+                log.info('gram withdrawals swept', { sent: sweep.sent, failed: sweep.failed, pending: sweep.pending });
+            }
+        })
+        .catch((error: unknown) => log.error('gram withdrawal sweep failed', { error }));
+}, 30_000);
+
+gramWithdrawals.unref();
+setTimeout(() =>
+{
+    void ports.jobs.sweepGramWithdrawals()
+        .catch((error: unknown) => log.error('gram withdrawal sweep failed', { error }));
+}, 5_000).unref();
+
 const TIDY_MS = 24 * 60 * 60 * 1000;
 
 const tidyNow = () =>

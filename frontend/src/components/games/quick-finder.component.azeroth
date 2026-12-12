@@ -1,4 +1,4 @@
-import { useNavigate } from 'azerothjs';
+import { Link, useNavigate } from 'azerothjs';
 
 import FeatureOff from '../app/feature-off.component.azeroth';
 import Button from '../ui/button.component.azeroth';
@@ -10,6 +10,7 @@ import type { GameId } from '../../data/games.ts';
 import { formatsOf, type TableMode } from '../../data/tables.ts';
 import { faceOf, paceOf } from '../../lib/clocks.ts';
 import { nuraOf } from '../../lib/nura.ts';
+import { gramOf } from '../../lib/gram.ts';
 import { openTable } from '../../lib/open-table.ts';
 import { cubeAsked, fitted, recallAsk, rememberAsk } from '../../lib/quick-asks.ts';
 import { useCatalogue } from '../../stores/catalogue.store.ts';
@@ -18,6 +19,7 @@ import { useLocale } from '../../stores/locale.store.ts';
 import type { OverlayProps } from '../../stores/overlay.store.ts';
 import { useToasts } from '../../stores/toasts.store.ts';
 import { useVault } from '../../stores/vault.store.ts';
+import { useGram } from '../../stores/gram.store.ts';
 
 const BLINDS = ['low', 'mid', 'high'] as const;
 
@@ -28,12 +30,15 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
     const locale = useLocale();
     const toasts = useToasts();
     const vaults = useVault();
+    const grams = useGram();
     const { navigate } = useNavigate();
 
     state game = props.game;
     state ask = recallAsk(props.game, catalogue.rules(props.game));
     state pending = false;
     state stake = null as string | null;
+    /** The Gram tier chosen, nanoGram, or null. Gram is offered first; NURA only while the vault is configured. */
+    state gramStake = null as string | null;
 
     derived rules = catalogue.rules(game);
 
@@ -69,13 +74,26 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
 
     derived paying = vault !== null && vault.may === 'yes' && mode === 'live';
 
-    derived offering = mode === 'live' && (paying || paidOff);
+    derived gramOffering = grams.betting() && mode === 'live';
 
-    derived ladder = vault?.ladder ?? (paidOff ? [...STAKE_LADDER] : []);
+    derived gramTiers = gramOffering ? grams.tiers() : [];
 
-    derived staking = paying && stake !== null && ladder.includes(stake) ? stake : null;
+    derived gramStaking = gramOffering && gramStake !== null && gramTiers.includes(gramStake) ? gramStake : null;
 
-    derived wagering = staking !== null;
+    derived gramShort = gramStaking !== null && !grams.covers(gramStaking);
+
+    derived offering = mode === 'live' && (gramOffering || paying || paidOff);
+
+    derived ladder = paying ? (vault?.ladder ?? []) : (paidOff && !gramOffering ? [...STAKE_LADDER] : []);
+
+    derived staking = gramStaking === null && paying && stake !== null && ladder.includes(stake) ? stake : null;
+
+    derived wagering = staking !== null || gramStaking !== null;
+
+    mount
+    {
+        return grams.listen();
+    }
 
     const choose = (next: Record<string, unknown>) =>
     {
@@ -103,10 +121,12 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
 
         const asked = game;
         const wager = staking;
+        const gramWager = gramStaking;
 
         pending = true;
         rememberAsk(asked, ask);
 
+        // A Gram search signs nothing: the stake is balance, taken when the game starts.
         const signed = wager === null ? null : await vaults.signSearch(asked, wager);
 
         if (signed !== null && 'said' in signed)
@@ -117,7 +137,9 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
         }
 
         openTable(
-            lobby.quick(asked, ask, wager === null || signed === null ? undefined : { stake: wager, signature: signed.signature }).then((id) =>
+            lobby.quick(asked, ask, gramWager !== null
+                ? { stake: gramWager, stakeCurrency: 'gram' as const }
+                : (wager === null || signed === null ? undefined : { stake: wager, signature: signed.signature })).then((id) =>
             {
                 const elsewhere = lobby.seated().find((table) => table.id === id && table.game !== asked);
                 const named = catalogue.games.find((entry) => entry.id === elsewhere?.game);
@@ -223,23 +245,37 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
                     <legend class="label mb-2 text-ui-sm text-muted">{ locale.t('create.stake') }</legend>
                     <ul class="flex flex-wrap gap-2">
                         <li>
-                            <Chip selected={ !wagering } onClick={ () => stake = null }>
+                            <Chip selected={ !wagering } onClick={ () => { stake = null; gramStake = null; } }>
                                 <span>{ locale.t('create.stake.free') }</span>
                             </Chip>
                         </li>
+                        <For each={ gramTiers } key={ (tier) => tier } let={ tier }>
+                            <li>
+                                <Chip icon="coins" selected={ gramStaking === tier } onClick={ () => { gramStake = tier; stake = null; } }>
+                                    <span><span class="tally">{ gramOf(tier) }</span> GRAM</span>
+                                </Chip>
+                            </li>
+                        </For>
                         <For each={ ladder } key={ (amount) => amount } let={ amount }>
                             <li>
-                                <Chip icon="coins" selected={ staking === amount } disabled={ !paying } onClick={ () => stake = amount }>
+                                <Chip icon="coins" selected={ staking === amount } disabled={ !paying } onClick={ () => { stake = amount; gramStake = null; } }>
                                     <span><span class="tally">{ locale.n(nuraOf(amount)) }</span> NURA</span>
                                 </Chip>
                             </li>
                         </For>
                     </ul>
-                    <Show when={ paidOff }>
+                    <Show when={ paidOff && !gramOffering }>
                         <FeatureOff feature="paid" brief />
                     </Show>
-                    <Show when={ wagering }>
+                    <Show when={ gramStaking !== null }>
+                        <p class="text-ui-xs text-faint">{ locale.t('quickMatch.gramStakeHint') }</p>
+                    </Show>
+                    <Show when={ staking !== null }>
                         <p class="text-ui-xs text-faint">{ locale.t('quickMatch.stakeHint') }</p>
+                    </Show>
+                    <Show when={ gramShort }>
+                        <p class="text-ui-xs font-semibold text-gold">{ locale.t('create.stake.gramShort', { free: gramOf(grams.balanceNano()) }) }</p>
+                        <Link to="/app/wallet" onClick={ () => props.close(false) } class="inline-flex min-h-11 items-center self-start text-ui-xs font-semibold text-accent hover:underline">{ locale.t('gram.openWallet') }</Link>
                     </Show>
                 </fieldset>
             </Show>

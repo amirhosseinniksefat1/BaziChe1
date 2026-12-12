@@ -24,6 +24,7 @@ import { useLocale } from '../../stores/locale.store.ts';
 import { useOverlay } from '../../stores/overlay.store.ts';
 import { useToasts } from '../../stores/toasts.store.ts';
 import { useVault } from '../../stores/vault.store.ts';
+import { useGram } from '../../stores/gram.store.ts';
 
 interface Rest
 {
@@ -46,8 +47,9 @@ export default component WalletPage()
     const overlay = useOverlay();
     const toasts = useToasts();
     const donations = useDonations();
+    const grams = useGram();
 
-    useHead({ title: () => locale.t('vault.title') });
+    useHead({ title: () => locale.t('gram.walletTitle') });
 
     state adult = false;
 
@@ -60,8 +62,6 @@ export default component WalletPage()
     derived awaited = held === null && vaults.loading();
 
     derived refused = held === null && !vaults.loading() && vaults.failed();
-
-    derived off = held !== null && !held.configured;
 
     derived open = vault !== null;
 
@@ -166,8 +166,8 @@ export default component WalletPage()
             : { kind: 'error', text: locale.t(said) });
     };
 
-    <Page width="narrow" label={ locale.t('vault.title') } onRefresh={ () => void vaults.refresh() }>
-        <PageHeader title={ locale.t('vault.title') } lead={ locale.t('vault.lead') } />
+    <Page width="narrow" label={ locale.t('gram.walletTitle') } onRefresh={ () => { void grams.refresh(); void vaults.refresh(); } }>
+        <PageHeader title={ locale.t('gram.walletTitle') } lead={ locale.t('gram.walletLead') } />
 
         <LazyGramPanel class="mb-6" />
 
@@ -175,7 +175,6 @@ export default component WalletPage()
             <div class="flex flex-col gap-4" data-reading>
                 <span class="sr-only">{ locale.t('common.loading') }</span>
                 <Skeleton lines={ 3 } class="rounded-panel border border-line bg-field p-4" />
-                <Skeleton lines={ 4 } class="rounded-panel border border-line bg-field p-4" />
             </div>
         </Show>
 
@@ -183,11 +182,9 @@ export default component WalletPage()
             <ErrorState error={ vaults.error() } title={ locale.t('vault.failed') } lead={ unreachedLead } onRetry={ () => void vaults.refresh() } />
         </Show>
 
-        <Show when={ off }>
-            <FeatureOff feature="paid" />
-        </Show>
-
         <Show when={ open }>
+            <h2 class="mb-3 text-ui-lg font-semibold text-text">{ locale.t('vault.title') }</h2>
+            <p class="mb-4 text-ui-base text-muted">{ locale.t('vault.lead') }</p>
             <div class="flex flex-col gap-6">
                 <Show when={ guest }>
                     <EmptyState icon="wallet" title={ locale.t('tables.refused.paid-wallet') } />

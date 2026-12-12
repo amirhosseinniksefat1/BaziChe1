@@ -2,7 +2,7 @@ import type { RouteMatch } from 'azerothjs';
 
 import type { MessageKey } from '../locales/en.ts';
 
-export type Tab = 'home' | 'games' | 'watch' | 'friends' | 'chats' | 'me' | 'settings' | 'discover' | 'search' | 'leaderboard' | 'notifications' | 'shop' | 'rewards' | 'tournaments';
+export type Tab = 'home' | 'games' | 'watch' | 'friends' | 'chats' | 'wallet' | 'me' | 'settings' | 'discover' | 'search' | 'leaderboard' | 'notifications' | 'shop' | 'rewards' | 'tournaments';
 
 export interface RouteMeta
 {

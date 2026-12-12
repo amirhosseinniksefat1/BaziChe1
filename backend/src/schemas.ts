@@ -439,7 +439,16 @@ export const gramState = object({
     pendingNano: string(),
 
     /** Where deposits will be sent, absent while no house wallet is configured. */
-    houseWallet: string().optional()
+    houseWallet: string().optional(),
+
+    /** Whether Gram tables may be opened: a house wallet is configured to back balances. */
+    bettingAvailable: boolean(),
+
+    /** The stakes a Gram table may be opened for, nanoGram each, in offer order. */
+    stakeTiersNano: array(string()),
+
+    /** The house's cut of a settled pot, basis points. */
+    rakeBps: number()
 });
 
 export type GramState = Infer<typeof gramState>;
@@ -513,6 +522,86 @@ export const gramClientDiagnostic = object({
 export type GramClientDiagnostic = Infer<typeof gramClientDiagnostic>;
 
 export const gramDiagnosticAck = object({});
+
+/**
+ * Withdrawing: where the money would go and what it costs. `available` is false
+ * while no house signing key is configured (or it does not derive the house
+ * wallet); then no withdrawal is accepted, whatever the balance says.
+ */
+export const gramWithdrawInfo = object({
+    network: enumOf(['testnet', 'mainnet']),
+    available: boolean(),
+    minNano: string(),
+    feeNano: string(),
+    balanceNano: string(),
+    destination: object({ address: string(), rawAddress: string() }).optional()
+});
+
+export type GramWithdrawInfo = Infer<typeof gramWithdrawInfo>;
+
+/**
+ * A withdrawal request. `requestId` is the client's uuid for this withdrawal:
+ * sending it again answers the same withdrawal instead of debiting twice, so a
+ * retry after a lost response is safe. The fee comes out of `amountNano`.
+ */
+export const gramWithdrawInput = object({
+    amountNano: string({ max: 24, pattern: /^[0-9]+$/ }),
+    requestId: string({ max: 36, pattern: /^[0-9a-fA-F-]{36}$/ })
+});
+
+export type GramWithdrawInput = Infer<typeof gramWithdrawInput>;
+
+export const gramWithdrawal = object({
+    id: string(),
+    amountNano: string(),
+    feeNano: string(),
+    receiveNano: string(),
+    destination: string(),
+    destinationRaw: string(),
+    state: enumOf(['pending', 'sent', 'failed']),
+    txHash: string().optional(),
+    error: string().optional(),
+    createdAt: string(),
+    updatedAt: string()
+});
+
+export type GramWithdrawal = Infer<typeof gramWithdrawal>;
+
+/** The wallet page's history: ledger movements newest first, and withdrawals beside them. */
+export const gramHistory = object({
+    entries: array(object({
+        kind: enumOf(['deposit', 'withdrawal', 'bet', 'payout', 'refund', 'fee', 'adjustment']),
+        deltaNano: string(),
+        status: enumOf(['pending', 'posted', 'reversed']),
+        reference: string(),
+        createdAt: string()
+    })),
+    withdrawals: array(gramWithdrawal)
+});
+
+export type GramHistory = Infer<typeof gramHistory>;
+
+/**
+ * The owner's Gram rake: the posted total on the ledger's `house:rake` account
+ * for the configured network, and the newest entries that built it. Owner-only;
+ * `rakeWallet` is the configured sweep destination, shown for the manual sweep
+ * and never sent to automatically.
+ */
+export const adminGramRake = object({
+    network: enumOf(['testnet', 'mainnet']),
+    totalNano: string(),
+    rakeWallet: string().optional(),
+    entries: array(object({
+        amountNano: string(),
+        betId: string(),
+        game: string().optional(),
+        tableId: string().optional(),
+        matchId: string().optional(),
+        at: string()
+    }))
+});
+
+export type AdminGramRake = Infer<typeof adminGramRake>;
 
 export const walletSignIn = object({
     address: string(),
@@ -2774,6 +2863,27 @@ export const tableMoney = object({
 
 export type TableMoney = Infer<typeof tableMoney>;
 
+/**
+ * A Gram bet at this table, newest first: the pot the ledger holds (or held),
+ * the rake it carries, and who won once settled. Absent at a free or NURA
+ * table and before the first Gram game here.
+ */
+export const tableGramMoney = object({
+    state: enumOf(['open', 'settled', 'refunded']),
+    feeBps: number(),
+    amountNano: string(),
+    potNano: string(),
+    winners: array(number()).optional(),
+    matchId: string().optional()
+});
+
+export type TableGramMoney = Infer<typeof tableGramMoney>;
+
+/** Which money a table's stake is in. Absent on the wire means NURA, as it always did. */
+export const stakeCurrency = enumOf(['nura', 'gram']);
+
+export type StakeCurrency = Infer<typeof stakeCurrency>;
+
 /** One chair. `who` and `invited` are handles, because that is how the wire names a person. */
 export const tableSeat = object({
     seat: number(),
@@ -2850,7 +2960,12 @@ export const tableSummary = object({
 
     stake: string().optional(),
 
+    /** Which money `stake` is in, present exactly when `stake` is. */
+    stakeCurrency: stakeCurrency.optional(),
+
     money: tableMoney.optional(),
+
+    gramMoney: tableGramMoney.optional(),
 
     createdAt: string()
 });
@@ -2887,7 +3002,10 @@ export const tableCreateInput = object({
      */
     roomId: string({ max: 64 }).optional(),
 
-    stake: string({ max: 40 }).optional()
+    stake: string({ max: 40 }).optional(),
+
+    /** `gram` makes `stake` nanoGram of balance at a configured tier; absent is NURA wei. */
+    stakeCurrency: stakeCurrency.optional()
 });
 
 export const tableQuickInput = object({
@@ -2901,6 +3019,7 @@ export const tableQuickInput = object({
     clock: enumOf(CLOCKS).optional(),
     voice: voiceScope,
     stake: string({ max: 40 }).optional(),
+    stakeCurrency: stakeCurrency.optional(),
     signature: string({ max: 4096 }).optional()
 });
 

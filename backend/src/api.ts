@@ -274,6 +274,11 @@ import {
     gramLinkInput,
     gramClientDiagnostic,
     gramDiagnosticAck,
+    gramWithdrawInfo,
+    gramWithdrawInput,
+    gramWithdrawal,
+    gramHistory,
+    adminGramRake,
     socialGraph,
     suggestionList,
     walletSignIn,
@@ -829,6 +834,9 @@ export function buildApi(ports: Ports)
             stakeRate: routes.get('/money/rate', { output: adminRate },
                 async (context) => onlyAdmin(await ports.admin.stakeRate(context.principal.userId))),
 
+            gramRake: routes.get('/money/gram-rake', { output: adminGramRake },
+                async (context) => onlyAdmin(await ports.admin.gramRake(context.principal.userId))),
+
             setStakeRate: routes.post('/money/rate', { input: adminRateInput, output: adminRate },
                 async (context) => onlyAdmin(await ports.admin.setStakeRate(context.principal.userId, context.input))),
 
@@ -958,10 +966,10 @@ export function buildApi(ports: Ports)
         })),
 
         /**
-         * Gram: the TON wallet linked by ton_proof, and the in-game balance it will fund.
+         * Gram: the TON wallet linked by ton_proof, and the in-game balance it funds.
          * No `offChain` here, deliberately: a Telegram session is a guest session, and
-         * linking a Gram wallet is how it stops being wallet-less. Nothing moves yet -
-         * deposits, withdrawals and betting are later phases against the ledger.
+         * linking a Gram wallet is how it stops being wallet-less. Deposits, betting
+         * and withdrawals all move against the ledger behind these routes.
          */
         gram: feature('/gram', [session], (routes) => ({
             state: routes.get('/', { output: gramState }, (context) => ports.gram.state(context.principal.userId)),
@@ -977,6 +985,15 @@ export function buildApi(ports: Ports)
 
             depositCheck: routes.post('/deposit-check', { output: gramState },
                 (context) => ports.gram.checkDeposits(context.principal.userId)),
+
+            withdrawInfo: routes.get('/withdraw-info', { output: gramWithdrawInfo },
+                (context) => ports.gram.withdrawInfo(context.principal.userId)),
+
+            withdraw: routes.post('/withdraw', { input: gramWithdrawInput, output: gramWithdrawal },
+                (context) => ports.gram.withdraw(context.principal.userId, context.input)),
+
+            history: routes.get('/history', { output: gramHistory },
+                (context) => ports.gram.history(context.principal.userId)),
 
             /** The panel's stage beacon: logged and forgotten, like the launch one. */
             clientDiagnostic: routes.post('/client-diagnostic',
@@ -1624,10 +1641,12 @@ export function buildApi(ports: Ports)
                 tables: await ports.table.mine(context.principal.userId)
             })),
 
-            // A stake is NURA in the vault, signed for with the wallet, so a guest plays for nothing.
+            // A NURA stake is signed for with the wallet, so a guest cannot play for it.
+            // A Gram stake is in-game balance, which a Telegram session holds like
+            // anybody else, so it does not pass through `offChain` at all.
             create: routes.post('/', { input: tableCreateInput, output: tableSummary }, (context) =>
             {
-                if (staked(context.input.stake))
+                if (staked(context.input.stake) && context.input.stakeCurrency !== 'gram')
                 {
                     offChain(context.principal);
                 }
@@ -1636,7 +1655,7 @@ export function buildApi(ports: Ports)
 
             quick: routes.post('/quick', { input: tableQuickInput, output: tableSummary }, (context) =>
             {
-                if (staked(context.input.stake))
+                if (staked(context.input.stake) && context.input.stakeCurrency !== 'gram')
                 {
                     offChain(context.principal);
                 }

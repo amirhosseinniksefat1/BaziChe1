@@ -123,5 +123,6 @@ export const app: Pick<Dictionary, keyof typeof reference> = {
     'page.missing.lead': '链接可能已过期，或者地址输入有误。',
 
     'state.errorTitle': '无法加载此内容。',
-    'state.errorLead': '如果一直出现这个问题，请检查你的网络连接。'
+    'state.errorLead': '如果一直出现这个问题，请检查你的网络连接。',
+    'app.nav.wallet': 'Wallet',
 };

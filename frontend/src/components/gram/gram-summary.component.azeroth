@@ -1,0 +1,70 @@
+import { Link } from 'azerothjs';
+
+import Icon from '../../icons/icon.component.azeroth';
+import { gramOf, shortGramAddress } from '../../lib/gram.ts';
+import { useGram } from '../../stores/gram.store.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+import Panel from '../ui/panel.component.azeroth';
+import Skeleton from '../ui/skeleton.component.azeroth';
+
+/**
+ * The profile's Gram card: the balance and the door to the Wallet section.
+ *
+ * The full panel - connect, deposit, withdraw, history - lives on the Wallet
+ * page alone. Two mounted copies fought over the one TON Connect modal and
+ * fetched the same state twice; this card reads the shared store, carries no
+ * wallet kit, and says the one figure a profile is for.
+ */
+export default component GramSummary(props: { class?: string })
+{
+    const locale = useLocale();
+    const grams = useGram();
+
+    derived held = grams.state();
+
+    derived loading = held === null && grams.loading();
+
+    mount
+    {
+        return grams.listen();
+    }
+
+    <Panel section stack="sm" labelledBy="gram-summary-title" class={ props.class }>
+        <div class="flex items-center justify-between gap-3">
+            <h2 id="gram-summary-title" class="text-ui-lg font-semibold text-text">{ locale.t('gram.title') }</h2>
+            <Link to="/app/wallet" class="inline-flex min-h-11 items-center gap-1 text-ui-sm font-semibold text-accent hover:underline">
+                <span>{ locale.t('gram.openWallet') }</span>
+                <Icon name="chevron-right" size={ 14 } class="icon-flip" />
+            </Link>
+        </div>
+
+        <Show when={ loading }>
+            <Skeleton lines={ 1 } class="rounded-panel border border-line bg-field p-4" />
+        </Show>
+
+        <Show when={ !loading && held !== null }>
+            <dl class="divide-y divide-line rounded-panel border border-line bg-field">
+                <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                    <dt class="text-ui-sm text-muted">{ locale.t('gram.balance') }</dt>
+                    <dd class="text-ui-2xl font-bold text-text"><span class="tally">{ gramOf(held?.balanceNano ?? '0') }</span> GRAM</dd>
+                </div>
+                <Show when={ held?.wallet !== undefined }>
+                    <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                        <dt class="text-ui-sm text-muted">{ locale.t('wallet.address') }</dt>
+                        <dd class="text-ui-md font-semibold text-text" title={ held?.wallet?.address }>{ shortGramAddress(held?.wallet?.address) }</dd>
+                    </div>
+                </Show>
+            </dl>
+            <Show when={ held?.wallet === undefined }>
+                <p class="text-ui-sm text-muted">{ locale.t('gram.lead') }</p>
+            </Show>
+            <Show when={ held?.network === 'testnet' }>
+                <p class="text-ui-sm text-muted">{ locale.t('gram.testnet') }</p>
+            </Show>
+        </Show>
+
+        <Show when={ !loading && held === null }>
+            <p class="text-ui-sm text-muted">{ locale.t('gram.loadFailed') }</p>
+        </Show>
+    </Panel>
+}

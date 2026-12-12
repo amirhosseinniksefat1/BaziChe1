@@ -117,5 +117,6 @@ export const app = {
     'page.missing.lead': 'The link may be out of date, or the address mistyped.',
 
     'state.errorTitle': 'Couldn’t load this.',
-    'state.errorLead': 'If this keeps happening, check your connection.'
+    'state.errorLead': 'If this keeps happening, check your connection.',
+    'app.nav.wallet': 'Wallet',
 };

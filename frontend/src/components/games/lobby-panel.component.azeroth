@@ -8,6 +8,7 @@ import { BAR_LEFT, BAR_WIDTH, BOTTOM, FIELD_LEFT, FIELD_RIGHT, FRAME, HEIGHT, MI
 import Icon from '../../icons/icon.component.azeroth';
 import { attempt } from '../../lib/attempt.ts';
 import { explorerTx, nuraOf } from '../../lib/nura.ts';
+import { gramOf, gramPotOf, rakePercent } from '../../lib/gram.ts';
 import { looking } from '../../lib/looking.ts';
 import { runtime } from '../../lib/runtime.ts';
 import { whyRefused } from '../../lib/open-table.ts';
@@ -17,6 +18,7 @@ import { useLocale } from '../../stores/locale.store.ts';
 import { useOverlay } from '../../stores/overlay.store.ts';
 import { useToasts } from '../../stores/toasts.store.ts';
 import { useVault } from '../../stores/vault.store.ts';
+import { useGram } from '../../stores/gram.store.ts';
 import ConfirmSheet from '../app/confirm-sheet.component.azeroth';
 import Button from '../ui/button.component.azeroth';
 import { stakedOf } from './boards.ts';
@@ -55,6 +57,7 @@ export default component LobbyPanel(props: {
     const overlay = useOverlay();
     const toasts = useToasts();
     const vaults = useVault();
+    const grams = useGram();
 
     state signing = false;
 
@@ -162,16 +165,38 @@ export default component LobbyPanel(props: {
 
     derived chainId = held !== null && held.configured ? held.chainId : 0;
 
-    derived staked = stakedOf(props.table, vaultFee, chainId, held !== null && held.configured ? held.balances?.free : undefined);
+    derived gramTable = props.table.stakeCurrency === 'gram';
+
+    derived staked = stakedOf(
+        props.table,
+        vaultFee,
+        chainId,
+        held !== null && held.configured ? held.balances?.free : undefined,
+        grams.potTerms()
+    );
 
     derived paid = props.table.stake !== undefined;
 
     derived short = seated && mine?.ready !== true && staked?.short !== undefined;
 
-    derived shortLine = locale.t('play.stake.short', { free: locale.n(nuraOf(staked?.short ?? '0'), { maximumFractionDigits: 4 }) });
+    derived shortLine = gramTable
+        ? locale.t('play.stake.gramShort', { free: gramOf(staked?.short ?? '0'), stake: gramOf(props.table.stake ?? '0') })
+        : locale.t('play.stake.short', { free: locale.n(nuraOf(staked?.short ?? '0'), { maximumFractionDigits: 4 }) });
 
     derived stakeLine = (() =>
     {
+        if (gramTable)
+        {
+            const pot = gramPotOf(props.table.stake ?? '0', props.table.seats, staked?.fee ?? grams.rakeBps(), props.table.teams ? 2 : 1);
+
+            return locale.t(props.table.teams ? 'play.stake.gramEachTeams' : 'play.stake.gramEach', {
+                stake: gramOf(props.table.stake ?? '0'),
+                pot: gramOf(pot.potNano),
+                rake: rakePercent(staked?.fee ?? grams.rakeBps()),
+                share: gramOf(pot.shareNano)
+            });
+        }
+
         const wei = BigInt(props.table.stake ?? '0');
         const share = shareOf(potOf(wei, props.table.seats), staked?.fee ?? vaultFee, props.table.teams ? 2 : 1);
 
@@ -180,6 +205,8 @@ export default component LobbyPanel(props: {
             share: locale.n(nuraOf(share), { maximumFractionDigits: 4 })
         });
     })();
+
+    derived gramLocking = gramTable && props.table.gramMoney?.state === 'open' && props.table.matchId === undefined;
 
     derived locking = props.table.money?.state === 'locking';
 
@@ -277,6 +304,11 @@ export default component LobbyPanel(props: {
 
     derived lastGame = read !== null && read.id === ended ? read : null;
 
+    mount
+    {
+        return gramTable ? grams.listen() : undefined;
+    }
+
     const sayReady = async () =>
     {
         const ready = mine?.ready !== true;
@@ -284,6 +316,20 @@ export default component LobbyPanel(props: {
         if (!ready || props.table.stake === undefined)
         {
             void attempt(lobby.ready(props.table.id, ready), undefined, (error) => whyRefused(error, 'common.actionFailed'));
+            return;
+        }
+
+        if (gramTable)
+        {
+            // No signature: the stake is balance, debited by the server once everybody is
+            // ready, which is also what deals the game.
+            if (staked?.short !== undefined)
+            {
+                toasts.show({ kind: 'warning', text: locale.t('tables.refused.gram-funds'), dedupe: 'gram-funds' });
+                return;
+            }
+
+            void attempt(lobby.ready(props.table.id, true), undefined, (error) => whyRefused(error, 'common.actionFailed'));
             return;
         }
 
@@ -379,6 +425,11 @@ export default component LobbyPanel(props: {
                     <span>{ stakeLine }</span>
                 </p>
             </Show>
+            <Show when={ gramLocking }>
+                <p class="flex flex-wrap items-center justify-center gap-x-2 text-ui-sm text-muted" role="status">
+                    <span>{ locale.t('play.stake.gramLocking') }</span>
+                </p>
+            </Show>
             <Show when={ locking }>
                 <p class="flex flex-wrap items-center justify-center gap-x-2 text-ui-sm text-muted" role="status">
                     <span>{ locale.t('play.stake.locking') }</span>
@@ -393,7 +444,7 @@ export default component LobbyPanel(props: {
             <Show when={ short }>
                 <div class="flex flex-col items-center" data-short>
                     <p class="text-ui-sm font-semibold text-gold">{ shortLine }</p>
-                    <Link to="/app/me/wallet" class="inline-flex min-h-11 items-center text-ui-sm font-semibold text-accent hover:underline">{ locale.t('vault.title') }</Link>
+                    <Link to="/app/wallet" class="inline-flex min-h-11 items-center text-ui-sm font-semibold text-accent hover:underline">{ locale.t(gramTable ? 'gram.openWallet' : 'vault.title') }</Link>
                 </div>
             </Show>
         </div>

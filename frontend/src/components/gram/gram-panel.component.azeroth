@@ -1,5 +1,9 @@
-import { ApiError, client, type GramDepositInfo, type GramState } from '../../api.ts';
+import { ApiError, client, type GramDepositInfo, type GramHistory, type GramState, type GramWithdrawInfo } from '../../api.ts';
 import { copyText } from '../../lib/clipboard.ts';
+import { gramOf, parseGram, shortGramAddress } from '../../lib/gram.ts';
+import { whyRefused } from '../../lib/open-table.ts';
+import type { MessageKey } from '../../locales/en.ts';
+import { useGram } from '../../stores/gram.store.ts';
 import { useLocale } from '../../stores/locale.store.ts';
 import { useToasts } from '../../stores/toasts.store.ts';
 import Button from '../ui/button.component.azeroth';
@@ -8,6 +12,7 @@ import Input from '../ui/input.component.azeroth';
 import Panel from '../ui/panel.component.azeroth';
 import Skeleton from '../ui/skeleton.component.azeroth';
 import { memoPayload } from '../../lib/gram-memo.ts';
+import GramRake from './gram-rake.component.azeroth';
 import type { TonConnectUI } from '@tonconnect/ui';
 
 /**
@@ -28,6 +33,13 @@ import type { TonConnectUI } from '@tonconnect/ui';
  * code as its comment, sent through the same lazy TON Connect kit. The server scans
  * the house wallet and credits the ledger; the refresh button asks it to scan now.
  * While no house wallet is configured the deposit section says so and shows no address.
+ *
+ * This panel is the whole Wallet section's Gram half: connect, balance, deposit
+ * (with the wallet, or manually from an exchange with the copyable house
+ * address and memo), withdraw to the linked wallet, and the ledger history.
+ * It reads the shared Gram store rather than fetching its own state, so the
+ * balance here is the balance the create form and the lobby just checked.
+ * The owner's rake income rides at the bottom and renders only for the owner.
  */
 /**
  * Where a connect or deposit stopped, said to the server log. A wallet prompt that
@@ -170,12 +182,13 @@ export default component GramPanel(props: { class?: string })
 {
     const locale = useLocale();
     const toasts = useToasts();
+    const grams = useGram();
 
-    state held: GramState | null = null;
+    derived held = grams.state();
 
-    state loading = true;
+    derived loading = held === null && grams.loading();
 
-    state failed = false;
+    derived failed = held === null && !grams.loading() && grams.failed();
 
     state connecting = false;
 
@@ -187,83 +200,97 @@ export default component GramPanel(props: { class?: string })
 
     state checking = false;
 
+    state withdrawInfo: GramWithdrawInfo | null = null;
+
+    state withdrawAmount = '';
+
+    state withdrawing = false;
+
+    state confirmingWithdraw = false;
+
+    /** The uuid of the withdrawal being asked for, kept across a retry of the same ask. */
+    state withdrawRequest: string | null = null;
+
+    state history: GramHistory | null = null;
+
+    state historyFailed = false;
+
     derived wallet = held?.wallet ?? null;
 
-    derived balance = (() =>
-    {
-        const nano = BigInt(held?.balanceNano ?? '0');
-        const whole = nano / 1_000_000_000n;
-        const fraction = (nano % 1_000_000_000n).toString().padStart(9, '0').replace(/0+$/, '');
-        return fraction === '' ? whole.toString() : `${ whole }.${ fraction }`;
-    })();
+    derived balance = gramOf(held?.balanceNano ?? '0');
 
-    derived short = wallet === null ? '' : `${ wallet.address.slice(0, 6) }…${ wallet.address.slice(-4) }`;
+    derived short = shortGramAddress(wallet?.address);
 
-    derived pending = (() =>
-    {
-        const nano = BigInt(held?.pendingNano ?? '0');
-        const whole = nano / 1_000_000_000n;
-        const fraction = (nano % 1_000_000_000n).toString().padStart(9, '0').replace(/0+$/, '');
-        return fraction === '' ? whole.toString() : `${ whole }.${ fraction }`;
-    })();
+    derived pending = gramOf(held?.pendingNano ?? '0');
 
     derived hasPending = BigInt(held?.pendingNano ?? '0') > 0n;
 
-    derived houseShort = deposit?.houseWallet === undefined
-        ? ''
-        : `${ deposit.houseWallet.slice(0, 6) }…${ deposit.houseWallet.slice(-4) }`;
+
+    derived withdrawNano = parseGram(withdrawAmount);
+
+    derived withdrawFee = BigInt(withdrawInfo?.feeNano ?? '0');
+
+    derived withdrawReceive = withdrawNano === null ? null : withdrawNano - withdrawFee;
+
+    derived withdrawReady = withdrawInfo?.available === true
+        && withdrawInfo.destination !== undefined
+        && withdrawNano !== null
+        && withdrawReceive !== null
+        && withdrawReceive > 0n
+        && withdrawNano >= BigInt(withdrawInfo.minNano)
+        && withdrawNano <= BigInt(withdrawInfo.balanceNano);
 
     let live = true;
 
-    const load = () =>
+    const loadSides = () =>
     {
-        loading = true;
-        failed = false;
-        void client.gram.state().then((state) =>
+        void client.gram.depositInfo().then((info) =>
         {
             if (live)
             {
-                held = state;
-                loading = false;
-                if (state.wallet !== undefined)
-                {
-                    void client.gram.depositInfo().then((info) =>
-                    {
-                        if (live)
-                        {
-                            deposit = info;
-                        }
-                    }, () => undefined);
-                }
+                deposit = info;
+            }
+        }, () => undefined);
+        void client.gram.withdrawInfo().then((info) =>
+        {
+            if (live)
+            {
+                withdrawInfo = info;
+            }
+        }, () => undefined);
+        void client.gram.history().then((read) =>
+        {
+            if (live)
+            {
+                history = read;
+                historyFailed = false;
             }
         }, () =>
         {
             if (live)
             {
-                loading = false;
-                failed = true;
+                historyFailed = true;
             }
         });
     };
 
+    const load = () =>
+    {
+        void grams.refresh().then(loadSides, loadSides);
+    };
+
     mount
     {
-        load();
+        const release = grams.listen();
+        loadSides();
         return () =>
         {
             live = false;
+            release();
         };
     }
 
-    const amountNano = (): bigint | null =>
-    {
-        const match = /^([0-9]+)(?:\.([0-9]{1,9}))?$/.exec(amount.trim());
-        if (match === null)
-        {
-            return null;
-        }
-        return BigInt(match[1]) * 1_000_000_000n + BigInt((match[2] ?? '').padEnd(9, '0') || '0');
-    };
+    const amountNano = (): bigint | null => parseGram(amount);
 
     const depositNow = async () =>
     {
@@ -359,7 +386,8 @@ export default component GramPanel(props: { class?: string })
         checking = true;
         try
         {
-            held = await client.gram.depositCheck();
+            grams.adopt(await client.gram.depositCheck());
+            loadSides();
         }
         catch
         {
@@ -370,6 +398,80 @@ export default component GramPanel(props: { class?: string })
             checking = false;
         }
     };
+
+    const askWithdraw = () =>
+    {
+        if (withdrawing || withdrawInfo === null)
+        {
+            return;
+        }
+
+        if (!withdrawReady)
+        {
+            const said = withdrawNano === null
+                ? 'gram.withdrawBadAmount'
+                : (withdrawNano < BigInt(withdrawInfo.minNano)
+                    ? 'tables.refused.gram-withdraw-min'
+                    : 'tables.refused.gram-funds');
+            toasts.show({ kind: 'error', text: locale.t(said) });
+            return;
+        }
+
+        confirmingWithdraw = true;
+    };
+
+    const withdrawNow = async () =>
+    {
+        if (withdrawing || !withdrawReady || withdrawNano === null)
+        {
+            return;
+        }
+
+        withdrawing = true;
+        // One uuid per ask: if the answer is lost and the player retries the same
+        // amount, the server answers the same withdrawal instead of debiting twice.
+        withdrawRequest ??= typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `${ Date.now() }-${ Math.random().toString(16).slice(2) }`.padEnd(36, '0').slice(0, 36);
+
+        try
+        {
+            const done = await client.gram.withdraw({
+                input: { amountNano: withdrawNano.toString(), requestId: withdrawRequest }
+            });
+            withdrawRequest = null;
+            confirmingWithdraw = false;
+            withdrawAmount = '';
+            toasts.show({
+                kind: done.state === 'failed' ? 'error' : 'success',
+                text: locale.t(done.state === 'sent'
+                    ? 'gram.withdrawSent'
+                    : (done.state === 'failed' ? 'gram.withdrawFailed' : 'gram.withdrawPending'))
+            });
+            await grams.refresh();
+            loadSides();
+        }
+        catch (error)
+        {
+            toasts.show({ kind: 'error', text: locale.t(whyRefused(error, 'gram.withdrawFailed')) });
+        }
+        finally
+        {
+            withdrawing = false;
+        }
+    };
+
+    const signed = (deltaNano: string): string =>
+        `${ deltaNano.startsWith('-') ? '−' : '+' }${ gramOf(deltaNano.replace('-', '')) }`;
+
+    const kindLabel = (kind: GramHistory['entries'][number]['kind']): string =>
+        locale.t(`gram.kind.${ kind }` as MessageKey);
+
+    const statusLabel = (status: GramHistory['entries'][number]['status']): string =>
+        locale.t(`gram.status.${ status }` as MessageKey);
+
+    const withdrawalLabel = (state: GramHistory['withdrawals'][number]['state']): string =>
+        locale.t(`gram.withdrawalState.${ state }` as MessageKey);
 
     const connect = async () =>
     {
@@ -446,9 +548,9 @@ export default component GramPanel(props: { class?: string })
                     .catch(reject);
             });
 
-            held = linked;
+            grams.adopt(linked);
             toasts.show({ kind: 'success', text: locale.t('gram.linked') });
-            deposit = await client.gram.depositInfo().catch(() => null);
+            loadSides();
         }
         catch (error)
         {
@@ -467,6 +569,7 @@ export default component GramPanel(props: { class?: string })
         }
     };
 
+    <div class="flex flex-col">
     <Panel section stack="md" labelledBy="gram-title" class={ props.class }>
         <h2 id="gram-title" class="text-ui-lg font-semibold text-text">{ locale.t('gram.title') }</h2>
         <p class="text-ui-base text-muted">{ locale.t('gram.lead') }</p>
@@ -523,24 +626,7 @@ export default component GramPanel(props: { class?: string })
                     <div class="flex flex-col gap-3 rounded-panel border border-line bg-field p-4">
                         <h3 class="text-ui-md font-semibold text-text">{ locale.t('gram.deposit') }</h3>
                         <p class="text-ui-sm text-muted">{ locale.t('gram.depositLead') }</p>
-                        <dl class="flex flex-col gap-2">
-                            <div class="flex items-center justify-between gap-3">
-                                <dt class="text-ui-sm text-muted">{ locale.t('gram.house') }</dt>
-                                <dd class="flex items-center gap-1">
-                                    <span class="text-ui-md font-semibold text-text" title={ deposit?.houseWallet }>{ houseShort }</span>
-                                    <IconButton icon="copy" label={ locale.t('gram.copyHouse') } variant="ghost" size="sm"
-                                        onClick={ () => void copyText(deposit?.houseWallet ?? '', 'gram.copied') } />
-                                </dd>
-                            </div>
-                            <div class="flex items-center justify-between gap-3">
-                                <dt class="text-ui-sm text-muted">{ locale.t('gram.memo') }</dt>
-                                <dd class="flex items-center gap-1">
-                                    <span class="text-ui-md font-semibold text-text">{ deposit?.memo }</span>
-                                    <IconButton icon="copy" label={ locale.t('gram.copyMemo') } variant="ghost" size="sm"
-                                        onClick={ () => void copyText(deposit?.memo ?? '', 'gram.copied') } />
-                                </dd>
-                            </div>
-                        </dl>
+                        <p class="text-ui-xs text-faint">{ locale.t('gram.depositMin', { min: gramOf(deposit?.minDepositNano ?? '0') }) }</p>
                         <div class="flex flex-wrap items-center gap-2">
                             <Input value={ amount } inputmode="decimal" label={ locale.t('gram.amount') }
                                 onInput={ (value) => amount = value } class="w-32" />
@@ -551,9 +637,137 @@ export default component GramPanel(props: { class?: string })
                                 { locale.t('gram.checkDeposit') }
                             </Button>
                         </div>
+                        <div class="flex flex-col gap-2 border-t border-line pt-3">
+                            <h4 class="text-ui-sm font-semibold text-text">{ locale.t('gram.manualDeposit') }</h4>
+                            <p class="text-ui-sm text-muted">{ locale.t('gram.manualLead') }</p>
+                            <dl class="flex flex-col gap-2">
+                                <div class="flex items-start justify-between gap-3">
+                                    <dt class="shrink-0 text-ui-sm text-muted">{ locale.t('gram.house') }</dt>
+                                    <dd class="flex min-w-0 items-start gap-1">
+                                        <span class="min-w-0 break-all text-ui-sm font-semibold text-text" dir="ltr">{ deposit?.houseWallet }</span>
+                                        <IconButton icon="copy" label={ locale.t('gram.copyHouse') } variant="ghost" size="sm"
+                                            onClick={ () => void copyText(deposit?.houseWallet ?? '', 'gram.copied') } />
+                                    </dd>
+                                </div>
+                                <div class="flex items-center justify-between gap-3">
+                                    <dt class="text-ui-sm text-muted">{ locale.t('gram.memo') }</dt>
+                                    <dd class="flex items-center gap-1">
+                                        <span class="text-ui-md font-semibold text-text">{ deposit?.memo }</span>
+                                        <IconButton icon="copy" label={ locale.t('gram.copyMemo') } variant="ghost" size="sm"
+                                            onClick={ () => void copyText(deposit?.memo ?? '', 'gram.copied') } />
+                                    </dd>
+                                </div>
+                            </dl>
+                        </div>
                     </div>
                 </Show>
+
             </Show>
+
+                <div class="flex flex-col gap-3 rounded-panel border border-line bg-field p-4">
+                    <h3 class="text-ui-md font-semibold text-text">{ locale.t('gram.withdraw') }</h3>
+                    <p class="text-ui-sm text-muted">{ locale.t('gram.withdrawLead') }</p>
+                    <Show when={ withdrawInfo !== null && withdrawInfo.available === false }>
+                        <p class="text-ui-sm font-semibold text-gold">{ locale.t('gram.withdrawUnavailable') }</p>
+                    </Show>
+                    <Show when={ withdrawInfo?.available === true && withdrawInfo.destination === undefined }>
+                        <p class="text-ui-sm text-muted">{ locale.t('gram.withdrawNoWallet') }</p>
+                    </Show>
+                    <Show when={ withdrawInfo?.available === true && withdrawInfo.destination !== undefined }>
+                        <dl class="flex flex-col gap-2">
+                            <div class="flex items-center justify-between gap-3">
+                                <dt class="text-ui-sm text-muted">{ locale.t('gram.withdrawTo') }</dt>
+                                <dd class="text-ui-md font-semibold text-text" title={ withdrawInfo?.destination?.address }>{ shortGramAddress(withdrawInfo?.destination?.address) }</dd>
+                            </div>
+                        </dl>
+                        <p class="text-ui-xs text-faint">{ locale.t('gram.withdrawMin', { min: gramOf(withdrawInfo?.minNano ?? '0') }) }</p>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <Input value={ withdrawAmount } inputmode="decimal" label={ locale.t('gram.amount') }
+                                onInput={ (value) => { withdrawAmount = value; confirmingWithdraw = false; withdrawRequest = null; } } class="w-32" />
+                            <Show when={ !confirmingWithdraw }>
+                                <Button variant="primary" loading={ withdrawing } onClick={ () => askWithdraw() }>
+                                    { locale.t('gram.withdrawNow') }
+                                </Button>
+                            </Show>
+                        </div>
+                        <Show when={ withdrawNano !== null && withdrawReceive !== null }>
+                            <p class="text-ui-sm text-muted">{ locale.t('gram.withdrawFee', { fee: gramOf(withdrawFee), receive: gramOf(withdrawReceive ?? 0n) }) }</p>
+                        </Show>
+                        <Show when={ confirmingWithdraw }>
+                            <div class="flex flex-col gap-2 rounded-tile border border-line bg-raised/50 p-3" role="alert">
+                                <p class="text-ui-sm font-semibold text-text">
+                                    { locale.t('gram.withdrawConfirm', {
+                                        amount: gramOf(withdrawNano ?? 0n),
+                                        receive: gramOf(withdrawReceive ?? 0n),
+                                        address: shortGramAddress(withdrawInfo?.destination?.address)
+                                    }) }
+                                </p>
+                                <div class="flex flex-wrap gap-2">
+                                    <Button variant="primary" loading={ withdrawing } onClick={ () => void withdrawNow() }>
+                                        { locale.t(withdrawing ? 'gram.withdrawing' : 'gram.withdrawNow') }
+                                    </Button>
+                                    <Button variant="ghost" disabled={ withdrawing } onClick={ () => confirmingWithdraw = false }>
+                                        { locale.t('common.cancel') }
+                                    </Button>
+                                </div>
+                            </div>
+                        </Show>
+                    </Show>
+                </div>
+
+            <div class="flex flex-col gap-3">
+                <h3 class="text-ui-md font-semibold text-text">{ locale.t('gram.history') }</h3>
+                <Show when={ historyFailed && history === null }>
+                    <p class="text-ui-sm text-muted">{ locale.t('gram.historyFailed') }</p>
+                    <Button variant="ghost" class="self-start" onClick={ () => loadSides() }>
+                        { locale.t('common.retry') }
+                    </Button>
+                </Show>
+                <Show when={ history !== null && history.entries.length === 0 && history.withdrawals.length === 0 }>
+                    <p class="text-ui-sm text-muted">{ locale.t('gram.historyEmpty') }</p>
+                </Show>
+                <Show when={ history !== null && history.entries.length > 0 }>
+                    <ul class="divide-y divide-line rounded-panel border border-line bg-field">
+                        <For each={ history?.entries ?? [] } key={ (entry) => `${ entry.reference }-${ entry.createdAt }-${ entry.deltaNano }` } let={ entry }>
+                            <li class="flex items-baseline justify-between gap-3 px-4 py-3">
+                                <span class="flex min-w-0 flex-col">
+                                    <span class="truncate text-ui-sm font-semibold text-text">{ kindLabel(entry.kind) }</span>
+                                    <span class="text-ui-xs text-muted">
+                                        { locale.date(Date.parse(entry.createdAt), { dateStyle: 'medium', timeStyle: 'short' }) }
+                                        <Show when={ entry.status !== 'posted' }>
+                                            <span> · { statusLabel(entry.status) }</span>
+                                        </Show>
+                                    </span>
+                                </span>
+                                <span class="shrink-0 text-ui-md font-semibold text-text"><span class="tally">{ signed(entry.deltaNano) }</span> GRAM</span>
+                            </li>
+                        </For>
+                    </ul>
+                </Show>
+                <Show when={ history !== null && history.withdrawals.length > 0 }>
+                    <ul class="divide-y divide-line rounded-panel border border-line bg-field">
+                        <For each={ history?.withdrawals ?? [] } key={ (one) => one.id } let={ one }>
+                            <li class="flex items-baseline justify-between gap-3 px-4 py-3">
+                                <span class="flex min-w-0 flex-col">
+                                    <span class="truncate text-ui-sm font-semibold text-text">
+                                        { locale.t('gram.kind.withdrawal') } · { withdrawalLabel(one.state) }
+                                    </span>
+                                    <span class="text-ui-xs text-muted">
+                                        { locale.date(Date.parse(one.createdAt), { dateStyle: 'medium', timeStyle: 'short' }) }
+                                        { ' · ' }{ shortGramAddress(one.destination) }
+                                    </span>
+                                </span>
+                                <span class="shrink-0 text-ui-md font-semibold text-text">
+                                    −<span class="tally">{ gramOf(one.amountNano) }</span> GRAM
+                                </span>
+                            </li>
+                        </For>
+                    </ul>
+                </Show>
+            </div>
         </Show>
     </Panel>
+
+    <GramRake class="mt-6" />
+    </div>
 }

@@ -123,5 +123,6 @@ export const app: Pick<Dictionary, keyof typeof reference> = {
     'page.missing.lead': 'ربما الرابط قديم، أو كُتب العنوان بشكل خاطئ.',
 
     'state.errorTitle': 'تعذّر تحميل هذا.',
-    'state.errorLead': 'إن تكرر هذا، فتحقق من اتصالك.'
+    'state.errorLead': 'إن تكرر هذا، فتحقق من اتصالك.',
+    'app.nav.wallet': 'Wallet',
 };

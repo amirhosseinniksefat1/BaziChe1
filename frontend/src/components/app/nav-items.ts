@@ -20,18 +20,21 @@ const HOME: NavItem = { tab: 'home', lights: [], to: '/app', icon: 'home', label
 const GAMES: NavItem = { tab: 'games', lights: [], to: '/app/games', icon: 'games', labelKey: 'app.nav.games' };
 const FRIENDS: NavItem = { tab: 'friends', lights: [], to: '/app/friends', icon: 'people', labelKey: 'app.nav.friends' };
 const CHATS: NavItem = { tab: 'chats', lights: [], to: '/app/chats', icon: 'chats', labelKey: 'app.nav.chats' };
+const WALLET: NavItem = { tab: 'wallet', lights: [], to: '/app/wallet', icon: 'wallet', labelKey: 'app.nav.wallet' };
 
 export const NAV: NavItem[] = [
     HOME,
     { ...GAMES, lights: ['watch', 'tournaments', 'leaderboard', 'shop'] },
     { ...FRIENDS, lights: ['discover'] },
     CHATS,
+    WALLET,
     { tab: 'me', lights: ['settings'], to: '/app/me', icon: 'me', labelKey: 'app.nav.profile' }
 ];
 
 export const RAIL: NavItem[] = [
     HOME,
     GAMES,
+    WALLET,
     { tab: 'watch', lights: [], to: '/app/watch', icon: 'watch', labelKey: 'app.nav.watch' },
     { tab: 'tournaments', lights: [], to: '/app/tournaments', icon: 'medal', labelKey: 'app.nav.tournaments' },
     FRIENDS,

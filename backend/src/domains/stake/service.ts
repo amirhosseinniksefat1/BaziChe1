@@ -391,7 +391,7 @@ export function createStakeService(db: DataSource, vault: Vault, hooks: StakeHoo
             const table = await tx.getRepository(Table).findOne({ select: { id: true, game: true, status: true, seats: true }, where: { id: tableId } });
             const stake = await tx.getRepository(TableStake).findOne({ where: { tableId } });
 
-            if (table === null || stake === null || table.status === 'closed' || !await gameOn(tx, tableId))
+            if (table === null || stake === null || stake.currency !== 'nura' || table.status === 'closed' || !await gameOn(tx, tableId))
             {
                 return { locked: null, dropped: [] as string[] };
             }
@@ -748,7 +748,7 @@ export function createStakeService(db: DataSource, vault: Vault, hooks: StakeHoo
         }
 
         const idle = await db.getRepository(Table).createQueryBuilder('t')
-            .innerJoin(TableStake, 'k', 'k.table_id = t.id')
+            .innerJoin(TableStake, 'k', `k.table_id = t.id and k.currency = 'nura'`)
             .select('t.id', 'id')
             .where(`t.status <> 'closed'`)
             .andWhere('not exists (select 1 from matches m where m.table_id = t.id and m.finished_at is null)')
@@ -1140,7 +1140,7 @@ export function createStakeService(db: DataSource, vault: Vault, hooks: StakeHoo
 
             const table = await db.getRepository(Table).createQueryBuilder('t')
                 .innerJoin(TableSeat, 's', 's.table_id = t.id and s.user_id = :me', { me })
-                .innerJoin(TableStake, 'k', 'k.table_id = t.id')
+                .innerJoin(TableStake, 'k', `k.table_id = t.id and k.currency = 'nura'`)
                 .select('t.game', 'game')
                 .addSelect('t.status', 'status')
                 .addSelect('k.amount::text', 'amount')

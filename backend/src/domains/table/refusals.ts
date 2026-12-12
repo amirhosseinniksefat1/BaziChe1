@@ -31,7 +31,17 @@ export const TABLE_REFUSALS = {
     'vault-fees': 409,
     'vault-paused': 409,
     'vault-running': 409,
-    'vault-refused': 409
+    'vault-refused': 409,
+    'gram-off': 409,
+    'gram-stake': 422,
+    'gram-pace': 422,
+    'gram-funds': 409,
+    'gram-ineligible': 409,
+    'gram-locking': 409,
+    'gram-amount': 422,
+    'gram-withdraw-off': 409,
+    'gram-withdraw-min': 422,
+    'gram-request': 409
 } as const satisfies Record<string, 404 | 409 | 422>;
 
 export type TableRefusal = keyof typeof TABLE_REFUSALS;

@@ -14,7 +14,7 @@ import { firstRow } from '../../lib/rows.ts';
 import { ConversationMember } from '../../entities/conversation-member.entity.ts';
 import { QuickTable } from '../../entities/quick-table.entity.ts';
 import { StakeConsent } from '../../entities/stake-consent.entity.ts';
-import { TableStake } from '../../entities/table-stake.entity.ts';
+import { TableStake, type StakeCurrency } from '../../entities/table-stake.entity.ts';
 import { TableRemoval } from '../../entities/table-removal.entity.ts';
 import { TableSeat } from '../../entities/table-seat.entity.ts';
 import { User } from '../../entities/user.entity.ts';
@@ -79,6 +79,16 @@ export interface MoneyRow
     blame: string | null;
 }
 
+export interface GramMoneyRow
+{
+    state: 'open' | 'settled' | 'refunded';
+    feeBps: number;
+    amountNano: string;
+    potNano: string;
+    winners: number | null;
+    matchId: string | null;
+}
+
 export interface TableRow
 {
     id: string;
@@ -135,7 +145,13 @@ export interface TableRow
 
     stake: string | null;
 
+    /** Which money `stake` is in; null exactly when `stake` is. */
+    stake_currency: StakeCurrency | null;
+
     money: MoneyRow | null;
+
+    /** The newest Gram bet at this table; null at a free or NURA table, and before the first game. */
+    gram_money: GramMoneyRow | null;
 }
 
 /** The alphabet a table code is drawn from: no 0/O, no 1/I/l, so it survives being read aloud. */
@@ -268,6 +284,19 @@ const tableQuery = (db: DataSource, me: string) => db.getRepository(Table)
         'kept_out'
     )
     .addSelect('(select k.amount::text from table_stakes k where k.table_id = t.id)', 'stake')
+    .addSelect('(select k.currency from table_stakes k where k.table_id = t.id)', 'stake_currency')
+    .addSelect(
+        `(select jsonb_build_object(
+                   'state',      b.state,
+                   'feeBps',     b.fee_bps,
+                   'amountNano', b.amount_nano::text,
+                   'potNano',    (b.amount_nano * t.seats)::text,
+                   'winners',    b.winners,
+                   'matchId',    b.match_id)
+            from gram_bets b where b.table_id = t.id
+           order by b.created_at desc limit 1)`,
+        'gram_money'
+    )
     .addSelect(
         `(select jsonb_build_object(
                    'state',   e.state,
@@ -375,7 +404,8 @@ const IDLE = `t.status = 'open'
     and not exists (select 1 from matches m where m.table_id = t.id
                       and (m.finished_at is null or m.finished_at > now() - interval '1 hour'))
     and not exists (select 1 from escrows e where e.table_id = t.id
-                      and e.state in ('locking', 'open', 'settling', 'refunding'))`;
+                      and e.state in ('locking', 'open', 'settling', 'refunding'))
+    and not exists (select 1 from gram_bets b where b.table_id = t.id and b.state = 'open')`;
 
 const standUp = async (tx: EntityManager, tableId: string, userId: string) =>
 {
@@ -472,7 +502,7 @@ const OCCUPANTS = 'select s.user_id from table_seats s where s.table_id = t.id a
 
 const passedOver = (away: number, missed: number) => away + missed === 0 ? {} : { passed: { away, missed } };
 
-const compatible = (tx: EntityManager, lead: string, game: string, filter: QuickFilter, stake: string | null) => tx.getRepository(Table)
+const compatible = (tx: EntityManager, lead: string, game: string, filter: QuickFilter, stake: string | null, currency: StakeCurrency = 'nura') => tx.getRepository(Table)
     .createQueryBuilder('t')
     .where(`t.game = :game and t.status = 'open' and t.mode = :mode and t.tournament_id is null`, { game, mode: filter.mode })
     .andWhere(
@@ -491,9 +521,10 @@ const compatible = (tx: EntityManager, lead: string, game: string, filter: Quick
     .andWhere(
         `(case when cast(:stake as numeric) is null
                then not exists (select 1 from table_stakes k where k.table_id = t.id)
-               else exists (select 1 from table_stakes k where k.table_id = t.id and k.amount = cast(:stake as numeric))
+               else exists (select 1 from table_stakes k where k.table_id = t.id
+                             and k.amount = cast(:stake as numeric) and k.currency = :currency)
           end)`,
-        { stake }
+        { stake, currency }
     )
     .andWhere('not exists (select 1 from table_removals r where r.table_id = t.id and r.user_id = :lead)')
     .andWhere(
@@ -703,7 +734,7 @@ export function createTableService(db: DataSource, social: SocialService)
 
         async quick(
             lead: string,
-            ask: QuickAsk & { game: string; voice: VoiceScope; stake?: string },
+            ask: QuickAsk & { game: string; voice: VoiceScope; stake?: string; stakeCurrency?: StakeCurrency },
             present: (userIds: readonly string[]) => ReadonlySet<string>,
             playing: (tx: EntityManager) => Promise<string | null> = async () => null,
             attach: (tx: EntityManager, tableId: string) => Promise<void> = async () => undefined
@@ -737,7 +768,7 @@ export function createTableService(db: DataSource, social: SocialService)
 
                 await tx.query(`select pg_advisory_xact_lock(hashtext('quick'), hashtext($1))`, [ask.game]);
 
-                const waiting = await compatible(tx, lead, ask.game, want.filter, stake)
+                const waiting = await compatible(tx, lead, ask.game, want.filter, stake, ask.stakeCurrency ?? 'nura')
                     .innerJoin(TableSeat, 'mine', 'mine.table_id = t.id and mine.user_id = :lead and mine.ready')
                     .select('t.id', 'id')
                     .orderBy('mine.joined_at', 'DESC')
@@ -761,7 +792,7 @@ export function createTableService(db: DataSource, social: SocialService)
                 const left = want.filter.mode === 'live' ? await letGo(tx, lead) : [];
                 const gone = left.length === 0 ? {} : { left };
 
-                const candidates = await compatible(tx, lead, ask.game, want.filter, stake)
+                const candidates = await compatible(tx, lead, ask.game, want.filter, stake, ask.stakeCurrency ?? 'nura')
                     .select('t.id', 'id')
                     .addSelect('t.teams', 'teams')
                     .addSelect(`(select coalesce(array_agg(s.user_id::text), '{}') from table_seats s where s.table_id = t.id and s.user_id is not null)`, 'occupants')
@@ -820,7 +851,7 @@ export function createTableService(db: DataSource, social: SocialService)
 
                 if (stake !== null)
                 {
-                    await tx.getRepository(TableStake).insert({ tableId: opened, amount: stake });
+                    await tx.getRepository(TableStake).insert({ tableId: opened, amount: stake, currency: ask.stakeCurrency ?? 'nura' });
                 }
 
                 await attach(tx, opened);
@@ -995,6 +1026,7 @@ export function createTableService(db: DataSource, social: SocialService)
             invitees: string[];
             roomId?: string | null;
             stake?: string | null;
+            stakeCurrency?: StakeCurrency;
         })
         {
             await mustHaveRoom(me);
@@ -1161,7 +1193,7 @@ export function createTableService(db: DataSource, social: SocialService)
 
                         if (stake !== null)
                         {
-                            await tx.getRepository(TableStake).insert({ tableId: opened, amount: stake });
+                            await tx.getRepository(TableStake).insert({ tableId: opened, amount: stake, currency: input.stakeCurrency ?? 'nura' });
                         }
 
                         return opened;

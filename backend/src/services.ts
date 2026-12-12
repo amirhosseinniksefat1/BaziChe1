@@ -32,7 +32,7 @@ import { RING_SECONDS, type CallEnding } from './domains/call/rules.ts';
 import { createParties, type PartyWhy } from './domains/party/parties.ts';
 import { partyRefused } from './domains/party/refusal.ts';
 import { createRegistry } from './domains/party/registry.ts';
-import { createTableService, noInvitee, type TableRow } from './domains/table/service.ts';
+import { createTableService, noInvitee, tableRefusal, type TableRow } from './domains/table/service.ts';
 import { createTournamentService, type Advanced, type TournamentCreate } from './domains/tournament/service.ts';
 import { strikes } from './domains/table/sweep.ts';
 import { isClock } from './domains/table/clocks.ts';
@@ -51,6 +51,11 @@ import { seatsOfMask } from './domains/stake/policy.ts';
 import { createStakeService, type StakeSweep } from './domains/stake/service.ts';
 import { createIdentityService } from './domains/identity/service.ts';
 import { createGramService } from './domains/gram/service.ts';
+import { createGramBetting } from './domains/gram/betting.ts';
+import { createGramWithdrawals } from './domains/gram/withdrawals.ts';
+import { houseWalletSender, type HouseWalletVersion } from './domains/gram/house-wallet.ts';
+import { DEFAULT_RAKE_BPS, DEFAULT_STAKE_TIERS_GRAM, gramToNano as gramDecimalToNano, stakeTiersOf } from './domains/gram/policy.ts';
+import { tonAddressFriendly, tonAddressRaw } from './domains/gram/ton-proof.ts';
 import { createInviteService, noInvite } from './domains/invite/service.ts';
 import { isAdminAddress } from './domains/identity/admin.ts';
 import { createProfileSponsorship } from './domains/identity/sponsor.ts';
@@ -189,6 +194,9 @@ export interface Services extends Ports
 
         /** One house-wallet scan crediting Gram deposits; inert while no house wallet is set. */
         sweepGramDeposits(): Promise<import('./domains/gram/service.ts').GramDepositSweep>;
+
+        /** Sends Gram withdrawals that never broadcast and resolves the unconfirmed ones. */
+        sweepGramWithdrawals(): Promise<import('./domains/gram/withdrawals.ts').GramWithdrawalSweep>;
         sweepMarkets(forMs: number): Promise<MarketSweep>;
         sweepRewards(forMs: number): Promise<import('./domains/reward/payout.ts').RewardPayoutSweep>;
 
@@ -999,6 +1007,18 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         if (row.stake !== null)
         {
             summary.stake = row.stake;
+            summary.stakeCurrency = row.stake_currency ?? 'nura';
+        }
+        if (row.gram_money !== null)
+        {
+            summary.gramMoney = {
+                state: row.gram_money.state,
+                feeBps: row.gram_money.feeBps,
+                amountNano: row.gram_money.amountNano,
+                potNano: row.gram_money.potNano,
+                ...(row.gram_money.winners === null ? {} : { winners: seatsOfMask(row.gram_money.winners) }),
+                ...(row.gram_money.matchId === null ? {} : { matchId: row.gram_money.matchId })
+            };
         }
         if (row.money !== null)
         {
@@ -2380,14 +2400,46 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
     const nfts = createNftReader({ rpcUrl: config.rpcUrl, explorerApi: config.explorerApi });
 
 
+    const gramNetwork = config.tonNetwork === 'mainnet' ? 'mainnet' as const : 'testnet' as const;
+    const gramTiers = stakeTiersOf(config.gramStakeTiers || DEFAULT_STAKE_TIERS_GRAM)
+        ?? stakeTiersOf(DEFAULT_STAKE_TIERS_GRAM) as bigint[];
+    const gramRakeBps = config.gramRakeBps ? Number(config.gramRakeBps) : DEFAULT_RAKE_BPS;
+    const gramNanoOr = (text: string | undefined, fallback: string): bigint =>
+        gramDecimalToNano(text || fallback) ?? gramDecimalToNano(fallback) as bigint;
+
     const gram = createGramService(db, {
         origin: config.origin,
-        network: config.tonNetwork === 'mainnet' ? 'mainnet' : 'testnet',
+        network: gramNetwork,
         houseWallet: config.tonHouseWallet ?? '',
         apiUrl: config.tonApiUrl ?? '',
         apiKey: config.tonApiKey ?? '',
         minDepositNano: gramToNano(config.tonDepositMinGram ?? ''),
         confirmSeconds: secondsOr(config.tonDepositConfirmSeconds ?? '', 30),
+        stakeTiersNano: gramTiers.map((tier) => tier.toString()),
+        rakeBps: gramRakeBps,
+        note
+    });
+
+    const gramBetting = createGramBetting(db, {
+        network: gramNetwork,
+        houseWallet: config.tonHouseWallet ?? '',
+        stakeTiersNano: gramTiers,
+        rakeBps: gramRakeBps,
+        note
+    }, { deal: (tx, tableId) => match.dealIn(tx, tableId) });
+
+    const gramWithdrawals = createGramWithdrawals(db, {
+        network: gramNetwork,
+        minNano: gramNanoOr(config.gramWithdrawMin, '0.1'),
+        feeNano: gramNanoOr(config.gramWithdrawFee, '0.01'),
+        sender: () => houseWalletSender({
+            mnemonic: config.tonHouseWalletMnemonic ?? '',
+            version: (config.tonHouseWalletVersion || 'v5r1') as HouseWalletVersion,
+            network: gramNetwork,
+            houseWallet: config.tonHouseWallet ?? '',
+            apiUrl: config.tonApiUrl ?? '',
+            apiKey: config.tonApiKey ?? ''
+        }),
         note
     });
 
@@ -2502,6 +2554,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
             sweepShop: (forMs) => orders.sweep(forMs),
             sweepDonations: (forMs) => donations.sweep(forMs),
             sweepGramDeposits: () => gram.sweepDeposits(),
+            sweepGramWithdrawals: () => gramWithdrawals.sweep(),
             sweepMarkets: (forMs) => markets.sweep(forMs),
             sweepRewards: (forMs) => reward.sweep(forMs),
             sweepNfts: () => mirror.pass(),
@@ -2700,6 +2753,9 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
             link: (me, input) => gram.link(me, input),
             depositInfo: (me) => gram.depositInfo(me),
             checkDeposits: (me) => gram.checkDeposits(me),
+            withdrawInfo: (me) => gramWithdrawals.withdrawInfo(me),
+            withdraw: (me, input) => gramWithdrawals.withdraw(me, input),
+            history: (me) => gramWithdrawals.history(me),
             noteClientDiagnostic: (diagnostic) => gram.noteClientDiagnostic(diagnostic)
         },
 
@@ -3359,6 +3415,31 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
                 const rate = await usdRate(db);
 
                 return rate === null ? {} : { usd: rate.toString() };
+            },
+
+            async gramRake(me)
+            {
+                // Owner-only, by either of the owner's identities: the admin
+                // wallet (the `wallet` ability only the owner holds), or the
+                // Telegram account ADMIN_TELEGRAM_ID names - a Telegram session
+                // has no wallet to be the admin wallet with. Nobody else, and
+                // a refusal is the usual admin 404.
+                const owner = await ableTo(me, 'wallet') !== null
+                    || ((config.adminTelegramId ?? '') !== ''
+                        && (await db.query(
+                            `select 1 from telegram_accounts where user_id = $1 and telegram_id = $2::bigint`,
+                            [me, config.adminTelegramId]
+                        ) as unknown[]).length > 0);
+                if (!owner)
+                {
+                    return null;
+                }
+                const report = await gramBetting.rakeReport();
+                const rakeWallet = (config.tonRakeWallet ?? '') === '' ? null : tonAddressRaw(config.tonRakeWallet as string);
+                return {
+                    ...report,
+                    ...(rakeWallet === null ? {} : { rakeWallet: tonAddressFriendly(rakeWallet, gramNetwork) })
+                };
             },
 
             async setStakeRate(me, input)
@@ -4908,7 +4989,12 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
 
                     throw error;
                 };
-                const nonce = await stakes.signedSearch(me, input).catch(refused);
+                const gramQuick = input.stakeCurrency === 'gram' && input.stake !== undefined;
+                if (gramQuick)
+                {
+                    await gramBetting.mayOpen(me, input.stake, input.mode ?? 'live').catch(refused);
+                }
+                const nonce = gramQuick ? null : await stakes.signedSearch(me, input).catch(refused);
                 const found = await table.quick(
                     me,
                     input,
@@ -4923,6 +5009,20 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
                 {
                     await courtesy(after.stake === null ? 'quick start' : 'stake lock', async () =>
                     {
+                        if (after.stake !== null && after.stake_currency === 'gram')
+                        {
+                            const locked = await gramBetting.lockIfReady(found.id);
+                            if (locked.matchId !== undefined)
+                            {
+                                const load = await match.peek(locked.matchId);
+                                if (load !== null)
+                                {
+                                    await courtesy('game push', () => pushMatch(locked.matchId as string, load.match.rev - 1));
+                                    await courtesy('turn notice', () => nudgeTurn(load, me));
+                                }
+                            }
+                            return;
+                        }
                         if (after.stake !== null)
                         {
                             await stakes.lockIfReady(found.id);
@@ -4944,7 +5044,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
                 note?.('quick play', {
                     game: after.game,
                     who: me,
-                    asked: { seats: input.seats, mode: input.mode, target: input.target, blinds: input.blinds, cube: input.cube, teams: input.teams, clock: input.clock, stake: input.stake },
+                    asked: { seats: input.seats, mode: input.mode, target: input.target, blinds: input.blinds, cube: input.cube, teams: input.teams, clock: input.clock, stake: input.stake, stakeCurrency: input.stakeCurrency },
                     outcome,
                     table: after.id,
                     match: after.match_id,
@@ -5004,7 +5104,9 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
 
             async create(me, input)
             {
-                const stake = await stakes.mayOpen(me, input.stake, input.mode);
+                const stake = input.stakeCurrency === 'gram'
+                    ? await gramBetting.mayOpen(me, input.stake, input.mode)
+                    : await stakes.mayOpen(me, input.stake, input.mode);
                 const guests = await Promise.all(input.invitees.map((handle) => social.personByHandle(handle)));
                 const known = guests.filter((person): person is NonNullable<typeof person> => person !== null);
 
@@ -5057,7 +5159,14 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
 
                 if (seen !== null && seen.stake !== null && seen.mine === null)
                 {
-                    await stakes.playerOf(me);
+                    if (seen.stake_currency === 'gram')
+                    {
+                        await gramBetting.checkSeat(me, BigInt(seen.stake));
+                    }
+                    else
+                    {
+                        await stakes.playerOf(me);
+                    }
                 }
 
                 const seat = await table.claimSeat(me, tableId);
@@ -5085,6 +5194,30 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
                         await courtesy('tournament ready', () => nudgeTournamentTable(seen.id));
                     }
                 }
+                else if (seen.stake_currency === 'gram')
+                {
+                    if (ready)
+                    {
+                        await gramBetting.checkSeat(me, BigInt(seen.stake));
+                    }
+                    await table.setReady(me, seen.id, ready);
+                    if (ready)
+                    {
+                        await courtesy('gram stake lock', async () =>
+                        {
+                            const locked = await gramBetting.lockIfReady(seen.id);
+                            if (locked.matchId !== undefined)
+                            {
+                                const load = await match.peek(locked.matchId);
+                                if (load !== null)
+                                {
+                                    await courtesy('game push', () => pushMatch(locked.matchId as string, load.match.rev - 1));
+                                    await courtesy('turn notice', () => nudgeTurn(load, me));
+                                }
+                            }
+                        });
+                    }
+                }
                 else if (ready)
                 {
                     await stakes.consent(me, seen.id, signature);
@@ -5109,6 +5242,10 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
             {
                 const seen = await mustTable(me, tableId);
 
+                if (seen.stake_currency === 'gram')
+                {
+                    throw tableRefusal('gram-stake', 'A Gram table needs no signature: ready up and the stake is taken from your balance.');
+                }
                 return await stakes.prepare(me, seen.id);
             },
 
@@ -5315,6 +5452,25 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
 
             start: async (me, tableId) =>
             {
+                const seen = await table.byId(me, tableId);
+                if (seen !== null && seen.stake !== null && seen.stake_currency === 'gram' && seen.match_id === null)
+                {
+                    // Manual retry of the Gram lock: debit and deal now if
+                    // everybody is ready and funded, else say why not.
+                    const locked = await gramBetting.lockIfReady(seen.id);
+                    if (locked.locked === null && locked.reason === 'funds')
+                    {
+                        throw tableRefusal('gram-funds', 'Somebody at that table does not have the Gram stake in their balance.');
+                    }
+                    if (locked.locked === null && locked.reason === 'ineligible')
+                    {
+                        throw tableRefusal('gram-ineligible', 'Somebody at that table cannot play for Gram.');
+                    }
+                    if (locked.locked === null && locked.reason === 'unavailable')
+                    {
+                        throw tableRefusal('gram-off', 'Playing for Gram is not open here.');
+                    }
+                }
                 const load = await startPushed(me, tableId);
 
                 await courtesy('turn notice', () => nudgeTurn(load, me));

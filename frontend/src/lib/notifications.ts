@@ -113,7 +113,7 @@ export function targetOf(item: Notification): string | null
     }
     if (item.kind === 'donation')
     {
-        return '/app/me/wallet';
+        return '/app/wallet';
     }
     if (item.ref.tournament !== undefined && item.kind !== 'tournament-game')
     {

@@ -8,6 +8,7 @@ import type { MessageKey } from '../locales/en.ts';
 import { useAccount } from './account.store.ts';
 import { useRealtime } from './realtime.store.ts';
 import { useWallet } from './wallet.store.ts';
+import { feeFor } from '../../../backend/src/domains/stake/policy.ts';
 
 export type VaultOutcome = SendRefusal | 'reverted' | 'pending';
 
@@ -47,6 +48,8 @@ export interface VaultApi
     withdraw(wei: bigint): Promise<MessageKey | null>;
     reclaim(escrowId: string): Promise<MessageKey | null>;
     send(compose: () => Promise<WalletCall>, onHash?: (hash: string) => Promise<unknown>): Promise<MessageKey | null>;
+    /** The fee, chain and free balance `stakedOf` needs for a NURA table of this game. */
+    stakeTerms(game: string): [number, number, string | undefined];
     signStake(tableId: string): Promise<Signed>;
     signSearch(game: string, stake: string): Promise<Signed>;
     reset(): void;
@@ -284,6 +287,15 @@ export const useVault = createStore((): VaultApi =>
         reclaim: (escrowId) => sent(() => client.vault.reclaim({ input: { id: escrowId } })),
 
         send: sent,
+
+        stakeTerms: (game) =>
+        {
+            const vault = held();
+
+            return vault === null || !vault.configured
+                ? [0, 0, undefined]
+                : [feeFor(vault, game), vault.chainId, vault.balances?.free];
+        },
 
         signStake: (tableId) => signed(() => client.tables.stake({ params: { id: tableId } })),
 

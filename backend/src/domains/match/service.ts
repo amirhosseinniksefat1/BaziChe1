@@ -11,6 +11,7 @@ import { TableSeat } from '../../entities/table-seat.entity.ts';
 import { TableStake } from '../../entities/table-stake.entity.ts';
 import { User } from '../../entities/user.entity.ts';
 import { maskOf } from '../stake/policy.ts';
+import { refundGramIn, settleGramIn } from '../gram/betting.ts';
 import { clockOf } from '../table/clocks.ts';
 import { gameOff, gameOn, lockTable, stillLocking, tableRefusal } from '../table/service.ts';
 import { hmacSha256, keccak, pickBelow } from '../../lib/crypto.ts';
@@ -498,6 +499,11 @@ export function createMatchService(db: DataSource, achieve: AchieveService, engi
                     ? { state: 'settling', winners: maskOf(ending.winners), updatedAt: () => 'now()' }
                     : { state: 'refunding', updatedAt: () => 'now()' }
             );
+
+            // A Gram bet settles here, in the finish's own transaction: payout,
+            // refund and rake pairs beside the result, exactly once. A match
+            // with no Gram bet answers null and moves nothing.
+            await settleGramIn(tx, match.id, ending.winners);
         }
 
         return rewardEffects;
@@ -645,7 +651,9 @@ export function createMatchService(db: DataSource, achieve: AchieveService, engi
                     throw gameOff();
                 }
 
-                if (await tx.getRepository(TableStake).existsBy({ tableId }))
+                const stake = await tx.getRepository(TableStake).findOne({ where: { tableId } });
+
+                if (stake !== null)
                 {
                     if (chairs.some((chair) => chair.userId === null))
                     {
@@ -657,7 +665,14 @@ export function createMatchService(db: DataSource, achieve: AchieveService, engi
                         throw tableRefusal('not-ready', 'Everybody has to be ready first.');
                     }
 
-                    throw stillLocking();
+                    // A Gram table is dealt by the betting service, which debits
+                    // every seat in the dealing transaction; the API layer
+                    // attempts that lock before calling start, so reaching here
+                    // means the lock did not happen and no game may be dealt
+                    // for free. A NURA table waits for its vault lock as before.
+                    throw stake.currency === 'gram'
+                        ? tableRefusal('gram-locking', 'The Gram stakes could not be locked for that game. Ready up and try again.')
+                        : stillLocking();
                 }
 
                 return await deal(tx, table, chairs, draws);
@@ -691,6 +706,21 @@ export function createMatchService(db: DataSource, achieve: AchieveService, engi
 
         /** Deals a tournament's game in the transaction that opened its table. Nobody pressed anything. */
         dealTournament: async (tx: EntityManager, tableId: string) =>
+        {
+            await lockTable(tx, tableId);
+
+            const table = await tx.getRepository(Table).findOneOrFail({ where: { id: tableId } });
+            const chairs = await tx.getRepository(TableSeat).find({ where: { tableId }, order: { seat: 'ASC' } });
+
+            return await deal(tx, table, chairs, draws);
+        },
+
+        /**
+         * Deals in the caller's transaction, for the Gram betting lock: the
+         * debits and the deal commit together or not at all. Same dealing as a
+         * tournament's, minus the tournament.
+         */
+        dealIn: async (tx: EntityManager, tableId: string) =>
         {
             await lockTable(tx, tableId);
 
@@ -1066,6 +1096,7 @@ export function createMatchService(db: DataSource, achieve: AchieveService, engi
             await tx.getRepository(MatchPlayer).update({ matchId }, { result: 'void', xp: 0 });
             await tx.getRepository(TableSeat).update({ tableId: held.tableId, ready: true }, { ready: false });
             await tx.getRepository(Escrow).update({ matchId, state: 'open' }, { state: 'refunding', updatedAt: () => 'now()' });
+            await refundGramIn(tx, matchId);
 
             return { tableId: held.tableId, game: held.game, before: held.rev };
         },

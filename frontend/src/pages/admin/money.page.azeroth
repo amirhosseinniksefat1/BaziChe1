@@ -1,6 +1,7 @@
 import { Link, useHead } from 'azerothjs';
 
 import AdminVault from '../../components/admin/admin-vault.component.azeroth';
+import GramRake from '../../components/gram/gram-rake.component.azeroth';
 import AdminStakeRate from '../../components/admin/admin-stake-rate.component.azeroth';
 import AdminHead from '../../components/admin/admin-head.component.azeroth';
 import AdminMinters from '../../components/admin/admin-minters.component.azeroth';
@@ -25,6 +26,7 @@ export default component MoneyPage()
                 </Link>
             ) }
         />
+        <GramRake />
         <AdminVault />
         <AdminStakeRate />
         <AdminShopMoney />

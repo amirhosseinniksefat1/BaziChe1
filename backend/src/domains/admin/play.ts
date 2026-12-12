@@ -1,6 +1,6 @@
 import type { DataSource, EntityManager } from 'typeorm';
 
-import { Escrow, Game, Match, MatchPlayer, Table, TableSeat, User } from '../../entities/index.ts';
+import { Escrow, Game, GramBet, Match, MatchPlayer, Table, TableSeat, User } from '../../entities/index.ts';
 import { cursorOf, keyOf, keysetAfter, olderThan, type Keyed } from '../../lib/keyset.ts';
 import type { AdminMatches, AdminPlay, AdminTables } from '../../schemas.ts';
 import { PLAY_PAGE, STUCK_KINDS, outranks, type MatchList, type StaffRole, type StuckKind } from './roles.ts';
@@ -374,12 +374,16 @@ export function createPlayService(db: DataSource, owners: () => readonly string[
 
         async voidPaid(actor: Actor, userId: string, reason: string, end: Ender)
         {
+            // Paid games in either money: a NURA escrow still open, or a Gram
+            // bet still open. Voiding refunds both - the escrow through the
+            // vault, the Gram bet through the ledger in the void's transaction.
             const games = await db.getRepository(Match).createQueryBuilder('m')
                 .innerJoin(MatchPlayer, 'p', 'p.match_id = m.id')
-                .innerJoin(Escrow, 'e', 'e.match_id = m.id')
+                .leftJoin(Escrow, 'e', `e.match_id = m.id and e.state = 'open'`)
+                .leftJoin(GramBet, 'b', `b.match_id = m.id and b.state = 'open'`)
                 .select('m.id', 'id')
                 .where('p.user_id = :userId', { userId })
-                .andWhere(`e.state = 'open'`)
+                .andWhere(`(e.id is not null or b.id is not null)`)
                 .getRawMany<{ id: string }>();
             const done: { matchId: string; ended: Ended }[] = [];
 

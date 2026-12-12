@@ -18,7 +18,9 @@ const unwritten = (shape: Record<string, ConfigVar<unknown>>) =>
             // refuses until an operator adds a name is an outage for a feature nobody enabled.
             // The TON names arrived the same way, after the same deployments.
             && variable.name !== 'TELEGRAM_BOT_TOKEN'
-            && !variable.name.startsWith('TON_'))
+            && variable.name !== 'ADMIN_TELEGRAM_ID'
+            && !variable.name.startsWith('TON_')
+            && !variable.name.startsWith('GRAM_'))
         .map((variable) => `  - ${ variable.name } is required and missing (write it empty to leave its feature off)`);
 
 export const SECRET_LEAST = 32;
@@ -180,9 +182,9 @@ export function loadServerConfig()
              * Gram, the TON blockchain's coin, and the in-game balance it funds. The network
              * is 'testnet' (the default while written empty) or 'mainnet'; a proof from the
              * other network is refused, so test money and real money never meet in one
-             * ledger. The house wallet is where deposits land and withdrawals leave from -
-             * its ADDRESS only, never a key or a seed, which this server must never hold.
-             * Written empty, linking a wallet still works and no deposit address is shown.
+             * ledger. The house wallet is where deposits land and withdrawals leave from.
+             * Written empty, linking a wallet still works, no deposit address is shown,
+             * and Gram betting is off: a balance is only backed while deposits can land.
              * The api url reads the chain (a WalletTg key today, deposit detection later);
              * empty takes the public endpoint for the network.
              */
@@ -201,7 +203,42 @@ export function loadServerConfig()
             tonDepositPollSeconds: optional('TON_DEPOSIT_POLL_SECONDS'),
             tonDepositMinGram: optional('TON_DEPOSIT_MIN_GRAM'),
             tonDepositConfirmSeconds: optional('TON_DEPOSIT_CONFIRM_SECONDS'),
-            tonApiKey: optional('TON_API_KEY', { secret: true })
+            tonApiKey: optional('TON_API_KEY', { secret: true }),
+
+            /**
+             * Withdrawals and betting, against the same ledger. The mnemonic is
+             * the house wallet's seed phrase - a HOT key, held only so the
+             * server can sign withdrawals; written empty, withdrawals are off
+             * and deposits/betting still work. Its derived address must equal
+             * TON_HOUSE_WALLET_ADDRESS or withdrawals stay off. The version is
+             * the house wallet's contract (v5r1, v4 or v3r2; empty is v5r1).
+             * The rake wallet is where the owner intends to sweep earnings by
+             * hand; nothing sends to it automatically.
+             */
+            tonHouseWalletMnemonic: optional('TON_HOUSE_WALLET_MNEMONIC', { secret: true }),
+            tonHouseWalletVersion: optional('TON_HOUSE_WALLET_VERSION'),
+            tonRakeWallet: optional('TON_RAKE_WALLET_ADDRESS'),
+
+            /**
+             * Gram betting numbers. Tiers are the stakes a table may be opened
+             * for, comma-separated Gram decimals (empty takes 0.1,0.5,1,2,5);
+             * the rake is basis points off every settled pot (empty takes
+             * 1000, the 10% decided for the house, and 2000 is the most this
+             * server will take). Withdrawal minimum and fee are Gram decimals
+             * (empty takes 0.1 and 0.01); the fee comes out of the amount.
+             */
+            gramStakeTiers: optional('GRAM_STAKE_TIERS'),
+            gramRakeBps: optional('GRAM_RAKE_BPS'),
+            gramWithdrawMin: optional('GRAM_WITHDRAW_MIN'),
+            gramWithdrawFee: optional('GRAM_WITHDRAW_FEE'),
+
+            /**
+             * The owner's Telegram id, for the owner-only Gram rake report: a
+             * Telegram session is a guest session with no wallet to be the
+             * admin wallet, so this names the one Telegram account that may
+             * read the house's earnings. Empty, only the admin wallet may.
+             */
+            adminTelegramId: optional('ADMIN_TELEGRAM_ID')
     };
 
     const missing = unwritten(shape);
@@ -244,6 +281,38 @@ export function loadServerConfig()
     if (config.tonDepositMinGram !== '' && !/^[0-9]+(\.[0-9]{1,9})?$/.test(config.tonDepositMinGram))
     {
         invalid.push(`TON_DEPOSIT_MIN_GRAM is '${ config.tonDepositMinGram }', and has to be a Gram amount like 0.01 or written empty.`);
+    }
+
+    if (!['', 'v5r1', 'v4', 'v3r2'].includes(config.tonHouseWalletVersion))
+    {
+        invalid.push(`TON_HOUSE_WALLET_VERSION is '${ config.tonHouseWalletVersion }', and has to be v5r1, v4, v3r2, or written empty for v5r1.`);
+    }
+
+    if (config.gramStakeTiers !== ''
+        && !config.gramStakeTiers.split(',').every((tier) => /^[0-9]+(\.[0-9]{1,9})?$/.test(tier.trim()) && Number(tier) > 0))
+    {
+        invalid.push(`GRAM_STAKE_TIERS is '${ config.gramStakeTiers }', and has to be comma-separated Gram amounts like 0.1,0.5,1,2,5 or written empty.`);
+    }
+
+    if (config.gramRakeBps !== '' && (!/^[0-9]+$/.test(config.gramRakeBps) || Number(config.gramRakeBps) > 2000))
+    {
+        invalid.push(`GRAM_RAKE_BPS is '${ config.gramRakeBps }', and has to be a whole number of basis points from 0 to 2000, or written empty for 1000.`);
+    }
+
+    for (const [name, value] of [
+        ['GRAM_WITHDRAW_MIN', config.gramWithdrawMin],
+        ['GRAM_WITHDRAW_FEE', config.gramWithdrawFee]
+    ] as const)
+    {
+        if (value !== '' && !/^[0-9]+(\.[0-9]{1,9})?$/.test(value))
+        {
+            invalid.push(`${ name } is '${ value }', and has to be a Gram amount like 0.1 or written empty.`);
+        }
+    }
+
+    if (config.adminTelegramId !== '' && !/^[0-9]+$/.test(config.adminTelegramId))
+    {
+        invalid.push('ADMIN_TELEGRAM_ID has to be a Telegram numeric id or written empty.');
     }
 
     if (invalid.length > 0)

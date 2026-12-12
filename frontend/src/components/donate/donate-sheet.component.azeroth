@@ -166,7 +166,7 @@ export default component DonateSheet(props: OverlayProps & { match: string; to: 
         <Show when={ terms }>
             <div class="flex flex-col gap-2 rounded-tile border border-line bg-sunk p-3">
                 <p class="text-ui-sm text-text">{ locale.t('donate.may.terms') }</p>
-                <Link to="/app/me/wallet" class="self-start text-ui-sm font-semibold text-accent underline-offset-2 hover:underline" onClick={ () => props.close() }>{ locale.t('donate.toWallet') }</Link>
+                <Link to="/app/wallet" class="self-start text-ui-sm font-semibold text-accent underline-offset-2 hover:underline" onClick={ () => props.close() }>{ locale.t('donate.toWallet') }</Link>
             </div>
         </Show>
 

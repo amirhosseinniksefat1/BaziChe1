@@ -8,6 +8,13 @@ import { createGuesses } from '../lib/guess.ts';
 import { runtime } from '../lib/runtime.ts';
 import { useAccount } from './account.store.ts';
 import { useCatalogue } from './catalogue.store.ts';
+import { useGram } from './gram.store.ts';
+import { useVault } from './vault.store.ts';
+import { useLocale } from './locale.store.ts';
+import { useOverlay } from './overlay.store.ts';
+import { useToasts } from './toasts.store.ts';
+import { whyFailed } from '../lib/failure.ts';
+import { stakedOf, type Staked } from '../components/games/boards.ts';
 import { useRealtime } from './realtime.store.ts';
 import { teamsOf } from '../../../backend/src/domains/table/teams.ts';
 import { scopeFor } from '../../../backend/src/domains/table/voices.ts';
@@ -15,7 +22,9 @@ import { scopeFor } from '../../../backend/src/domains/table/voices.ts';
 export interface PaidSearch
 {
     stake: string;
-    signature: string;
+    /** NURA searches carry the wallet's signature over the stake; Gram searches carry none. */
+    signature?: string;
+    stakeCurrency?: 'nura' | 'gram';
 }
 
 export interface LobbyApi
@@ -57,7 +66,13 @@ export interface LobbyApi
 
     leave(tableId: string, forfeit: boolean): Promise<void>;
     ready(tableId: string, ready: boolean, signature?: string): Promise<void>;
+
+    /** This table's stake in whichever money it is, with the reader's balance against it. */
+    staked(table: TableSummary | null): Staked | undefined;
     invite(tableId: string, handle: string): Promise<void>;
+
+    /** Opens the invite sheet for a table, fetched on the tap. */
+    inviteSheet(tableId: string): void;
     remove(tableId: string, handle: string): Promise<void>;
     end(tableId: string): Promise<void>;
     setVoice(tableId: string, voice: TableConfig['voice']): Promise<void>;
@@ -306,6 +321,10 @@ export const useLobby = createStore((): LobbyApi =>
         voice: TableConfig['voice'];
         teams: boolean;
         invitees: string[];
+        roomId?: string;
+        stake?: string;
+        stakeCurrency?: 'nura' | 'gram';
+        clock?: TableConfig['clock'];
     }
 
     const asInput = (game: GameId, config: TableConfig, privacy: TableConfig['privacy'], invitees: readonly string[]): TableInput =>
@@ -332,6 +351,7 @@ export const useLobby = createStore((): LobbyApi =>
             invitees: [...invitees],
             ...(config.roomId === undefined ? {} : { roomId: config.roomId }),
             ...(config.stake === undefined ? {} : { stake: config.stake }),
+            ...(config.stake === undefined || config.stakeCurrency === undefined ? {} : { stakeCurrency: config.stakeCurrency }),
             ...(config.clock === undefined ? {} : { clock: config.clock })
         };
     };
@@ -340,7 +360,16 @@ export const useLobby = createStore((): LobbyApi =>
     {
         const table = await client.tables.ready({ params: { id: tableId }, input: { ready: true, ...(signature === undefined ? {} : { signature }) } });
 
-        if (table.stake === undefined && table.chairs.every((chair) => chair.who !== undefined && chair.ready))
+        if (table.stakeCurrency === 'gram')
+        {
+            // The ready may have debited the stake and dealt: the balance everywhere
+            // (lobby short line, Wallet, profile) re-reads rather than going stale.
+            void useGram().refresh();
+        }
+
+        // A free table and a Gram table both start from here: neither waits on a chain lock.
+        // A NURA table's start is the vault's to deal once its stakes lock, never this call's.
+        if ((table.stake === undefined || table.stakeCurrency === 'gram') && table.chairs.every((chair) => chair.who !== undefined && chair.ready))
         {
             await client.tables.start({ params: { id: tableId } }).catch(() => undefined);
         }
@@ -451,10 +480,19 @@ export const useLobby = createStore((): LobbyApi =>
             );
         },
 
+        staked: (table) => table === null ? undefined : stakedOf(table, ...useVault().stakeTerms(table.game), useGram().potTerms()),
+
         async invite(tableId, handle)
         {
             await client.tables.invite({ params: { id: tableId }, input: { id: handle } });
             await revalidate();
+        },
+
+        inviteSheet(tableId)
+        {
+            void import('../components/games/invite-sheet.component.azeroth')
+                .then((module) => useOverlay().open(module.default, { tableId }, { label: useLocale().t('play.lobby.invite') }))
+                .catch((error: unknown) => useToasts().show({ kind: 'warning', text: useLocale().t(whyFailed(error)), dedupe: 'invite-sheet' }));
         },
 
         async remove(tableId, handle)

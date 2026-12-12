@@ -115,6 +115,12 @@ export type {
     VaultState,
     GramState,
     GramDepositInfo,
+    GramWithdrawInfo,
+    GramWithdrawal,
+    GramHistory,
+    AdminGramRake,
+    TableGramMoney,
+    StakeCurrency,
     VoiceChatState,
     WalletCall
 } from '../../backend/src/schemas.ts';

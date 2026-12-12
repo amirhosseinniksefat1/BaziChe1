@@ -11,6 +11,7 @@ import { TEAMS_HINT, formatsOf, isValidTable, type Blinds, type TableConfig, typ
 import Icon from '../../icons/icon.component.azeroth';
 import { faceOf, paceOf } from '../../lib/clocks.ts';
 import { amountOf, nuraOf } from '../../lib/nura.ts';
+import { gramOf, gramPotOf, rakePercent } from '../../lib/gram.ts';
 import { useSocial } from '../../stores/social.store.ts';
 import { usePeople } from '../../stores/people.store.ts';
 import { useAccount } from '../../stores/account.store.ts';
@@ -20,6 +21,7 @@ import { useLocale } from '../../stores/locale.store.ts';
 import { useToasts } from '../../stores/toasts.store.ts';
 import { usePresence } from '../../stores/presence.store.ts';
 import { useVault } from '../../stores/vault.store.ts';
+import { useGram } from '../../stores/gram.store.ts';
 import FeatureOff from '../app/feature-off.component.azeroth';
 import Avatar from '../ui/avatar.component.azeroth';
 import Button from '../ui/button.component.azeroth';
@@ -44,6 +46,7 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
     const people = usePeople();
     const social = useSocial();
     const vaults = useVault();
+    const grams = useGram();
 
     derived rules = catalogue.rules(props.game.id);
     derived defaults = catalogue.defaults(props.game.id);
@@ -64,6 +67,8 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
     /** Free, one of the dollar shortcuts by how many dollars, or an amount typed in NURA. */
     state pick = 'free' as 'free' | 'custom' | number;
     state typed = '';
+    /** The Gram tier chosen, nanoGram, or null for free/NURA. Gram is the primary money here. */
+    state gramPick = null as string | null;
 
     derived hasCube = rules.hasCube;
 
@@ -93,7 +98,19 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
 
     derived paying = vault !== null && mode === 'live';
 
-    derived offering = (vault !== null || paidOff) && mode === 'live';
+    /**
+     * Which money this form offers, decided once: Gram tiers first whenever Gram betting is
+     * open (it is the money a Telegram player actually holds), NURA shortcuts only while the
+     * vault is configured, and the paid-off notice only when neither is open - a player with
+     * Gram on offer must not be told paid play is shut because the NURA vault is.
+     */
+    derived gramOffering = grams.betting() && mode === 'live';
+
+    derived gramTiers = gramOffering ? grams.tiers() : [];
+
+    derived gramWager = gramOffering && gramPick !== null && gramTiers.includes(gramPick) ? gramPick : null;
+
+    derived offering = mode === 'live' && (gramOffering || vault !== null || paidOff);
 
     derived payable = vault?.may === 'yes';
 
@@ -113,7 +130,7 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
 
     derived chosen = pick === 'custom' ? customWei : (shortcuts.find((one) => one.usd === pick)?.wei ?? null);
 
-    derived wager = paying && payable ? chosen : null;
+    derived wager = gramWager === null && paying && payable ? chosen : null;
 
     derived typing = pick === 'custom' && offering;
 
@@ -121,35 +138,48 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
 
     derived mistypedLine = locale.t('create.stake.amountBad', { min: locale.n(nuraOf(MIN_TABLE_STAKE_WEI.toString())), max: locale.n(nuraOf(most), { maximumFractionDigits: 4 }) });
 
-    derived staked = wager !== null;
+    derived staked = wager !== null || gramWager !== null;
 
     derived fee = vault === null ? 0 : feeFor(vault, props.game.id);
 
     derived pot = potOf(BigInt(wager ?? '0'), seats);
 
-    derived potLine = locale.t(teams ? 'create.stake.potTeams' : 'create.stake.pot', {
-        pot: locale.n(nuraOf(pot), { maximumFractionDigits: 4 }),
-        fee: locale.n(nuraOf(cutOf(pot, fee)), { maximumFractionDigits: 4 }),
-        share: locale.n(nuraOf(shareOf(pot, fee, teams ? 2 : 1)), { maximumFractionDigits: 4 })
-    });
+    derived gramPot = gramPotOf(gramWager ?? '0', seats, grams.rakeBps(), teams ? 2 : 1);
+
+    derived potLine = gramWager !== null
+        ? locale.t(teams ? 'create.stake.gramPotTeams' : 'create.stake.gramPot', {
+            pot: gramOf(gramPot.potNano),
+            rake: rakePercent(grams.rakeBps()),
+            fee: gramOf(gramPot.feeNano),
+            share: gramOf(gramPot.shareNano)
+        })
+        : locale.t(teams ? 'create.stake.potTeams' : 'create.stake.pot', {
+            pot: locale.n(nuraOf(pot), { maximumFractionDigits: 4 }),
+            fee: locale.n(nuraOf(cutOf(pot, fee)), { maximumFractionDigits: 4 }),
+            share: locale.n(nuraOf(shareOf(pot, fee, teams ? 2 : 1)), { maximumFractionDigits: 4 })
+        });
 
     derived free = vault?.balances?.free ?? '0';
 
-    derived short = staked && BigInt(free) < BigInt(wager ?? '0');
+    derived gramShort = gramWager !== null && !grams.covers(gramWager);
 
-    derived shortLine = locale.t('create.stake.short', { free: locale.n(nuraOf(free), { maximumFractionDigits: 4 }) });
+    derived short = gramShort || (staked && BigInt(free) < BigInt(wager ?? '0'));
 
-    derived barred = paying && !payable;
+    derived shortLine = gramShort
+        ? locale.t('create.stake.gramShort', { free: gramOf(grams.balanceNano()) })
+        : locale.t('create.stake.short', { free: locale.n(nuraOf(free), { maximumFractionDigits: 4 }) });
+
+    derived barred = gramWager === null && paying && !payable;
 
     derived barredLine = vault === null || vault.may === 'yes' ? '' : locale.t(`tables.refused.${ vault.may }`);
 
     derived pointed = short || barred;
 
-    derived config = { game: props.game.id, seats, mode, privacy, target, cube: cubed, blinds, chat, voice, teams, ...(wager === null ? {} : { stake: wager }), ...(clocked && clock !== undefined ? { clock } : {}) } satisfies TableConfig;
+    derived config = { game: props.game.id, seats, mode, privacy, target, cube: cubed, blinds, chat, voice, teams, ...(gramWager !== null ? { stake: gramWager, stakeCurrency: 'gram' as const } : (wager === null ? {} : { stake: wager })), ...(clocked && clock !== undefined ? { clock } : {}) } satisfies TableConfig;
 
     derived tooMany = invitees.length > seats - 1;
 
-    derived valid = isValidTable(config, rules) && !tooMany && !(paying && pick !== 'free' && wager === null);
+    derived valid = isValidTable(config, rules) && !tooMany && !(gramWager === null && paying && pick !== 'free' && wager === null);
 
     derived friends = ((): Person[] =>
     {
@@ -174,6 +204,11 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
     derived privacyHint = locale.t(privacy === 'friends'
         ? 'create.privacy.friendsHint'
         : (privacy === 'public' ? 'create.privacy.publicHint' : 'create.privacy.inviteHint'));
+
+    mount
+    {
+        return grams.listen();
+    }
 
     const choose = (format: TableFormat) =>
     {
@@ -267,22 +302,31 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
                 <legend class="label mb-2 text-ui-sm text-muted">{ locale.t('create.stake') }</legend>
                 <ul class="flex flex-wrap gap-2">
                     <li>
-                        <Chip selected={ pick === 'free' } onClick={ () => pick = 'free' }>
+                        <Chip selected={ pick === 'free' && gramPick === null } onClick={ () => { pick = 'free'; gramPick = null; } }>
                             <span>{ locale.t('create.stake.free') }</span>
                         </Chip>
                     </li>
+                    <For each={ gramTiers } key={ (tier) => tier } let={ tier }>
+                        <li>
+                            <Chip icon="coins" selected={ gramWager === tier } onClick={ () => { gramPick = tier; pick = 'free'; } }>
+                                <span><span class="tally">{ gramOf(tier) }</span> GRAM</span>
+                            </Chip>
+                        </li>
+                    </For>
                     <For each={ shortcuts } key={ (one) => one.usd } let={ one }>
                         <li>
-                            <Chip icon="coins" selected={ pick === one.usd } disabled={ !payable } onClick={ () => pick = one.usd }>
+                            <Chip icon="coins" selected={ gramPick === null && pick === one.usd } disabled={ !payable } onClick={ () => { pick = one.usd; gramPick = null; } }>
                                 <span>{ locale.t('create.stake.usd', { usd: locale.n(one.usd), nura: locale.n(nuraOf(one.wei), { maximumFractionDigits: 4 }) }) }</span>
                             </Chip>
                         </li>
                     </For>
+                    <Show when={ vault !== null }>
                     <li>
-                        <Chip icon="edit" selected={ pick === 'custom' } disabled={ !payable } onClick={ () => pick = 'custom' }>
+                        <Chip icon="edit" selected={ gramPick === null && pick === 'custom' } disabled={ !payable } onClick={ () => { pick = 'custom'; gramPick = null; } }>
                             <span>{ locale.t('create.stake.custom') }</span>
                         </Chip>
                     </li>
+                    </Show>
                 </ul>
                 <Show when={ typing }>
                     <Input id="create-stake-amount" inputmode="decimal" value={ typed } onInput={ (value) => typed = value } placeholder="0.0" label={ locale.t('create.stake.amount') } invalid={ mistyped } autofocus />
@@ -290,7 +334,7 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
                 <Show when={ mistyped }>
                     <p class="text-ui-xs font-semibold text-danger" role="alert">{ mistypedLine }</p>
                 </Show>
-                <Show when={ paidOff }>
+                <Show when={ paidOff && !gramOffering }>
                     <FeatureOff feature="paid" brief />
                 </Show>
                 <Show when={ staked }>
@@ -303,7 +347,7 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
                     <p class="text-ui-xs text-muted">{ barredLine }</p>
                 </Show>
                 <Show when={ pointed }>
-                    <Link to="/app/me/wallet" class="inline-flex min-h-11 items-center self-start text-ui-xs font-semibold text-accent hover:underline">{ locale.t('vault.title') }</Link>
+                    <Link to="/app/wallet" class="inline-flex min-h-11 items-center self-start text-ui-xs font-semibold text-accent hover:underline">{ locale.t(gramShort ? 'gram.openWallet' : 'vault.title') }</Link>
                 </Show>
             </fieldset>
         </Show>
@@ -363,7 +407,7 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
                     ] }
                     onChange={ (id) => blinds = id as Blinds }
                 />
-                <p class="text-ui-xs text-faint">{ locale.t(staked ? 'create.stake.chips' : 'games.stakes.playMoneyHint') }</p>
+                <p class="text-ui-xs text-faint">{ locale.t(gramWager !== null ? 'create.stake.gramChips' : (staked ? 'create.stake.chips' : 'games.stakes.playMoneyHint')) }</p>
             </fieldset>
         </Show>
 

@@ -308,7 +308,7 @@ export default component SettingsPage()
                                     { locale.t('devices.title') }
                                 </Button>
                                 <Show when={ vaulted }>
-                                    <Button variant="outline" leading="coins" to="/app/me/wallet" class="w-full @2xl:w-auto">
+                                    <Button variant="outline" leading="coins" to="/app/wallet" class="w-full @2xl:w-auto">
                                         { locale.t('vault.title') }
                                     </Button>
                                 </Show>

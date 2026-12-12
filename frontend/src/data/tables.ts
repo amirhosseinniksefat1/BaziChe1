@@ -48,6 +48,13 @@ export interface TableConfig
 
     stake?: string;
 
+    /**
+     * Which money `stake` is in. `gram` makes it nanoGram of in-game balance at a configured
+     * tier, taken from the balance when the game starts - no wallet signature, and a guest
+     * (Telegram) account may play. Absent is NURA wei, as it always was.
+     */
+    stakeCurrency?: 'nura' | 'gram';
+
     clock?: ClockId;
 }
 

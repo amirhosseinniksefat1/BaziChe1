@@ -116,7 +116,7 @@ export default component InviteEarnings()
                                 <span class="text-ui-2xl font-bold text-text"><span class="tally">{ tablesFigure }</span> NURA</span>
                                 <span class="text-ui-xs text-muted">{ locale.t('invite.earn.tablesSoFar') }</span>
                             </p>
-                            <Button variant="outline" class="self-start" leading="wallet" href="/app/me/wallet">{ locale.t('invite.earn.vault') }</Button>
+                            <Button variant="outline" class="self-start" leading="wallet" href="/app/wallet">{ locale.t('invite.earn.vault') }</Button>
                         </Panel>
                     </div>
                 </Show>

@@ -51,6 +51,10 @@ export interface GramConfig
     minDepositNano?: bigint;
     /** Age a deposit transaction must reach before its pair posts. */
     confirmSeconds?: number;
+    /** The Gram stake tiers on offer, nanoGram; the betting service owns the list. */
+    stakeTiersNano?: readonly string[];
+    /** The rake off a settled pot, basis points; the betting service owns the number. */
+    rakeBps?: number;
     note?: (event: string, fields: Record<string, unknown>, level?: 'info' | 'warn') => void;
 }
 
@@ -69,6 +73,9 @@ export interface GramStateView
     /** Deposits seen but not yet posted, nanoGram. */
     pendingNano: string;
     houseWallet?: string;
+    bettingAvailable: boolean;
+    stakeTiersNano: string[];
+    rakeBps: number;
 }
 
 export interface GramDepositInfoView
@@ -191,7 +198,10 @@ export function createGramService(
                 ...(wallet === undefined ? {} : { wallet: view(wallet) }),
                 balanceNano: rowsOf<{ balance: string }>(balances)[0]?.balance ?? '0',
                 pendingNano: rowsOf<{ pending: string }>(balances)[0]?.pending ?? '0',
-                ...(houseRaw === null ? {} : { houseWallet: tonAddressFriendly(houseRaw, config.network) })
+                ...(houseRaw === null ? {} : { houseWallet: tonAddressFriendly(houseRaw, config.network) }),
+                bettingAvailable: houseRaw !== null,
+                stakeTiersNano: [...(config.stakeTiersNano ?? ['100000000', '500000000', '1000000000', '2000000000', '5000000000'])],
+                rakeBps: config.rakeBps ?? 1000
             };
         },
 

@@ -44,7 +44,7 @@ export default component BottomNav()
     };
 
     <nav data-island class="pointer-events-none absolute inset-x-0 bottom-0 z-nav px-3 pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+0.5rem)]" aria-label={ locale.t('app.nav.primary') }>
-        <ul class="mx-auto grid h-[var(--nav-h)] w-full max-w-[28rem] grid-cols-5 pointer-events-auto rounded-full border border-line/70 bg-void/35 px-1.5 shadow-[var(--shadow-2)] backdrop-blur-xl backdrop-saturate-150">
+        <ul class="mx-auto grid h-[var(--nav-h)] w-full max-w-[30rem] grid-cols-6 pointer-events-auto rounded-full border border-line/70 bg-void/35 px-1.5 shadow-[var(--shadow-2)] backdrop-blur-xl backdrop-saturate-150">
             <For each={ NAV } key={ (item) => item.tab } let={ item }>
                 <li class="flex">
                     <Link to={ item.to } prefetch="hover" onClick={ press(item) } aria-current={ lit(item, tab) ? 'page' : undefined } class={ () => [ '[&.is-active]:text-accent flex flex-1 flex-col items-center justify-center gap-1 rounded-full text-ui-2xs font-semibold text-muted transition-colors duration-150', lit(item, tab) ? 'is-active' : '' ].join(' ') }>

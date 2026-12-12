@@ -96,6 +96,8 @@ import { GramWallet } from './gram-wallet.entity.ts';
 import { GramLedgerEntry } from './gram-ledger-entry.entity.ts';
 import { GramProofChallenge } from './gram-proof-challenge.entity.ts';
 import { GramDepositCode } from './gram-deposit-code.entity.ts';
+import { GramBet } from './gram-bet.entity.ts';
+import { GramWithdrawal } from './gram-withdrawal.entity.ts';
 
 export {
     Achievement, Avatar, Block, Call, CallParticipant, Channel, ChannelMember, ChannelPost, ChannelVote, ChatFile, Conversation, ConversationEpoch, ConversationMember, ConversationPin, Device, Discrepancy, Donation, DonationsOff, EpochKey, EquippedItem, Escrow, EscrowSeat, EstablishedPlayer,
@@ -104,7 +106,7 @@ export {
     Game, GameRule, Group, GroupBan, GroupEvent, GroupInvite, GroupMember, GroupMute, GroupReport, GroupRequest, InviteBoardOff, InviteCampaign, InviteCode, InviteReward, InviteVisit, Market, MarketDisclosure, MarketPosition, Match, MatchAction, MatchPlayer, Message, MinterChange, Mute,
     NftToken, Notice, Notification, OwnedItem, PaidAccount, PlayerStats, ProfileSponsorship, PushSubscription,
     QuickTable, RecoveryNonce, RecoveryVault, Referral, Report, RewardCheckin, RewardCycleTotal, RewardGrant, RewardPayout, RewardQuestOpponent, RewardQuestProgress, RewardStreak, Season, Session, Setting, ShopCollection, ShopItem, ShopOrder, SiweNonce, StaffAction, StaffMember, StakeConsent, Suspension, Table, TableRemoval, TableSeat, TableStake, User,
-    UserAchievement, VoiceNote, VoicePlay, Wallet, TelegramAccount, GramWallet, GramLedgerEntry, GramProofChallenge, GramDepositCode
+    UserAchievement, VoiceNote, VoicePlay, Wallet, TelegramAccount, GramWallet, GramLedgerEntry, GramProofChallenge, GramDepositCode, GramBet, GramWithdrawal
 };
 
 /**
@@ -119,7 +121,7 @@ export {
  */
 export const entities: Function[] = [
     Game, GameRule, Achievement,
-    User, Avatar, Wallet, TelegramAccount, GramWallet, GramLedgerEntry, GramProofChallenge, GramDepositCode, Session, SiweNonce, Device, ProfileSponsorship,
+    User, Avatar, Wallet, TelegramAccount, GramWallet, GramLedgerEntry, GramProofChallenge, GramDepositCode, GramBet, GramWithdrawal, Session, SiweNonce, Device, ProfileSponsorship,
     Friendship, FriendRequest, Block, Mute, Report,
     Conversation, ConversationMember, VoiceNote, ChatFile, Message, VoicePlay, ConversationPin, ConversationEpoch, EpochKey, EpochArchive,
     RecoveryVault, RecoveryNonce, InviteCode, InviteVisit, InviteCampaign, InviteReward, InviteBoardOff, Referral, EstablishedPlayer,

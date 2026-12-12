@@ -3,10 +3,11 @@ import Button from '../ui/button.component.azeroth';
 import Panel from '../ui/panel.component.azeroth';
 import Icon from '../../icons/icon.component.azeroth';
 import { explorerTx, nuraOf } from '../../lib/nura.ts';
+import { gramOf, gramPotOf } from '../../lib/gram.ts';
 import { useLocale } from '../../stores/locale.store.ts';
 import { usePeople } from '../../stores/people.store.ts';
 import { playersOf, scoreOf, type MatchPlayer } from '../../data/match.ts';
-import type { MatchView, TableMoney } from '../../api.ts';
+import type { MatchView, TableGramMoney, TableMoney } from '../../api.ts';
 import type { Rematch, Staked } from './boards.ts';
 import { potOf, shareOf } from '../../../../backend/src/domains/stake/policy.ts';
 import { resultWord } from './plate-tag.ts';
@@ -48,6 +49,8 @@ export default component MatchResult(props: { match: MatchView; mine?: number; b
 
     state kept = null as { id: string; money: TableMoney } | null;
 
+    state keptGram = null as { id: string; money: TableGramMoney } | null;
+
     effect
     {
         const now = props.stake?.money;
@@ -57,15 +60,30 @@ export default component MatchResult(props: { match: MatchView; mine?: number; b
         {
             untrack(() => kept = { id, money: now });
         }
+
+        const gramNow = props.stake?.gramMoney;
+
+        if (gramNow !== undefined && gramNow.state !== 'open')
+        {
+            untrack(() => keptGram = { id, money: gramNow });
+        }
     }
 
     derived money = props.stake?.money !== undefined && PAYING.has(props.stake.money.state)
         ? props.stake.money
         : (kept !== null && kept.id === props.match.id ? kept.money : undefined);
 
-    derived payees = money?.winners ?? [];
+    derived gram = props.stake?.currency === 'gram';
 
-    derived awaiting = money === undefined && props.stake?.money?.state === 'open';
+    derived gramMoney = props.stake?.gramMoney !== undefined && props.stake.gramMoney.state !== 'open'
+        ? props.stake.gramMoney
+        : (keptGram !== null && keptGram.id === props.match.id ? keptGram.money : undefined);
+
+    derived payees = gram ? (gramMoney?.winners ?? []) : (money?.winners ?? []);
+
+    derived awaiting = gram
+        ? gramMoney === undefined && props.stake?.gramMoney?.state === 'open'
+        : money === undefined && props.stake?.money?.state === 'open';
 
     derived drawn = props.match.outcome === 'drawn';
 
@@ -146,11 +164,38 @@ export default component MatchResult(props: { match: MatchView; mine?: number; b
 
     derived short = paid && !ready && props.stake?.short !== undefined;
 
-    derived shortLine = locale.t('play.stake.short', { free: locale.n(nuraOf(props.stake?.short ?? '0'), { maximumFractionDigits: 4 }) });
+    derived shortLine = gram
+        ? locale.t('play.stake.gramShort', { free: gramOf(props.stake?.short ?? '0'), stake: gramOf(props.stake?.amount ?? '0') })
+        : locale.t('play.stake.short', { free: locale.n(nuraOf(props.stake?.short ?? '0'), { maximumFractionDigits: 4 }) });
 
     derived moneyLine = (() =>
     {
         const stake = props.stake;
+
+        if (stake !== undefined && stake.currency === 'gram')
+        {
+            if (props.mine === undefined || gramMoney === undefined)
+            {
+                return '';
+            }
+
+            if (gramMoney.state === 'refunded' || payees.length === 0)
+            {
+                return locale.t('match.money.gramRefunded', { amount: gramOf(stake.amount) });
+            }
+
+            if (!payees.includes(props.mine))
+            {
+                return locale.t('match.money.gramLost', { amount: gramOf(stake.amount) });
+            }
+
+            // The pot the ledger held, divided the way the ledger divided it: the share is
+            // what landed in the balance, and the rake is named beside it. No explorer link -
+            // a Gram pot is a ledger movement, and the Wallet history is its receipt.
+            const pot = gramPotOf(stake.amount, props.match.players.length, gramMoney.feeBps, payees.length);
+
+            return locale.t('match.money.gramWon', { amount: gramOf(pot.shareNano), rake: gramOf(pot.feeNano) });
+        }
 
         if (stake === undefined || props.mine === undefined || money === undefined)
         {
@@ -279,7 +324,7 @@ export default component MatchResult(props: { match: MatchView; mine?: number; b
             </p>
         </Show>
 
-        <Show when={ moneyShown }>
+        <Show when={ moneyShown && !gram }>
             <Link to={ () => checkTo } class="inline-flex min-h-11 items-center gap-1.5 self-start text-ui-sm font-semibold text-accent hover:underline" data-check>
                 <Icon name="shield" size={ 15 } class="shrink-0" />
                 <span>{ locale.t('match.check') }</span>
@@ -312,7 +357,7 @@ export default component MatchResult(props: { match: MatchView; mine?: number; b
                         { () =>
                             <div class="flex flex-col" data-short>
                                 <p class="text-ui-sm font-semibold text-gold">{ shortLine }</p>
-                                <Link to="/app/me/wallet" class="inline-flex min-h-11 items-center self-start text-ui-sm font-semibold text-accent hover:underline">{ locale.t('vault.title') }</Link>
+                                <Link to="/app/wallet" class="inline-flex min-h-11 items-center self-start text-ui-sm font-semibold text-accent hover:underline">{ locale.t(gram ? 'gram.openWallet' : 'vault.title') }</Link>
                             </div>
                         }
                     </Show>
@@ -324,7 +369,7 @@ export default component MatchResult(props: { match: MatchView; mine?: number; b
                         }
                     </Show>
                     <div class="flex flex-col gap-1" aria-live="polite">
-                        <Show when={ locking }>
+                        <Show when={ locking && !gram }>
                             { () =>
                                 <p class="flex items-center gap-2 text-ui-sm text-muted">
                                     <Icon name="lock" size={ 15 } class="shrink-0" />

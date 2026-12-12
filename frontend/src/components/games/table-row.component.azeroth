@@ -5,6 +5,7 @@ import type { GameId } from '../../data/games.ts';
 import Icon from '../../icons/icon.component.azeroth';
 import { faceOf } from '../../lib/clocks.ts';
 import { nuraOf } from '../../lib/nura.ts';
+import { gramOf } from '../../lib/gram.ts';
 import type { MessageKey } from '../../locales/en.ts';
 import { useCatalogue } from '../../stores/catalogue.store.ts';
 import { useLocale } from '../../stores/locale.store.ts';
@@ -35,7 +36,11 @@ export default component TableRow(props: { table: TableSummary })
 
     derived clockFace = props.table.clock === undefined ? '' : faceOf(locale, props.table.clock);
 
-    derived stakeFigure = locale.n(nuraOf(props.table.stake ?? '0'), { maximumFractionDigits: 4 });
+    derived gram = props.table.stakeCurrency === 'gram';
+
+    derived stakeFigure = gram
+        ? gramOf(props.table.stake ?? '0')
+        : locale.n(nuraOf(props.table.stake ?? '0'), { maximumFractionDigits: 4 });
 
     <Link
         to={ `/app/play/${ props.table.id }` }
@@ -48,7 +53,7 @@ export default component TableRow(props: { table: TableSummary })
             <span class="flex h-[1lh] min-w-0 flex-wrap content-start items-baseline gap-x-1.5 overflow-hidden text-ui-sm">
                 <span class="truncate font-semibold text-text">{ locale.t(game.nameKey) }</span>
                 <Show when={ paid }>
-                    <span class="shrink-0 rounded-full bg-madder px-1.5 text-ui-2xs font-semibold text-bright-ink" data-stake><span class="sr-only">{ locale.t('create.stake') } </span><span class="tally">{ stakeFigure }</span> NURA</span>
+                    <span class="shrink-0 rounded-full bg-madder px-1.5 text-ui-2xs font-semibold text-bright-ink" data-stake><span class="sr-only">{ locale.t('create.stake') } </span><span class="tally">{ stakeFigure }</span> { gram ? 'GRAM' : 'NURA' }</span>
                 </Show>
                 <Show when={ paired }>
                     <span class="shrink-0 rounded-full border border-line px-1.5 text-ui-2xs font-semibold text-muted" data-format="teams">{ locale.t('create.format.teams') }</span>

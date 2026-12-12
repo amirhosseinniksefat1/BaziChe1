@@ -30,19 +30,18 @@ import { useOverlay } from '../../stores/overlay.store.ts';
 import { useShell } from '../../stores/shell.store.ts';
 import { TOAST_ACTION_DURATION, useToasts } from '../../stores/toasts.store.ts';
 import { useVault } from '../../stores/vault.store.ts';
+import { useGram } from '../../stores/gram.store.ts';
 import Panel from '../../components/ui/panel.component.azeroth';
 import type { MatchView } from '../../api.ts';
 import { gistOf } from '../../components/chat/gist.ts';
 import { holdScreen } from '../../lib/wake-lock.ts';
 import { watchEdge, watchFold, watchSheet, type SheetSize } from '../../lib/sheet-room.ts';
 import { chunk, reloadPage } from '../../lib/chunks.ts';
-import { inviteTo } from '../../lib/invite-sheet.ts';
 import { leaveLead, whyRefused } from '../../lib/open-table.ts';
 import { copyText } from '../../lib/clipboard.ts';
 import { joinVoice } from '../../lib/join-voice.ts';
-import { BOARDS, drawable, rematchOf, stakedOf, type BoardComponent, type Rematch, type Staked } from '../../components/games/boards.ts';
+import { BOARDS, drawable, rematchOf, type BoardComponent, type Rematch, type Staked } from '../../components/games/boards.ts';
 import { turnMs } from '../../../../backend/src/domains/match/turns.ts';
-import { feeFor } from '../../../../backend/src/domains/stake/policy.ts';
 
 export default component PlayPage()
 {
@@ -58,6 +57,7 @@ export default component PlayPage()
     const shell = useShell();
     const toasts = useToasts();
     const vaults = useVault();
+    const grams = useGram();
     const params = useParams();
     const { navigate } = useNavigate();
     const chat = useChat();
@@ -403,7 +403,10 @@ export default component PlayPage()
 
     derived paused = table !== null && catalogue.status(table.game as GameId) === 'disabled';
 
-    derived startable = !showing && ready && seated && table?.stake === undefined && !paused;
+    // A Gram table starts like a free one - the start call locks the stakes from balances
+    // (and is the manual retry when the ready-up lock did not deal). Only a NURA table's
+    // start belongs to the vault, so only it withholds the button.
+    derived startable = !showing && ready && seated && table?.stakeCurrency !== 'nura' && !paused;
 
     derived watched = watchReady ? spectated : null;
 
@@ -670,19 +673,13 @@ export default component PlayPage()
 
     derived rematch = table !== null && seated ? rematchOf(table) : undefined;
 
-    derived vaultHeld = vaults.state();
-
-    derived vaultOpen = vaultHeld !== null && vaultHeld.configured ? vaultHeld : null;
-
-    derived staked = table === null ? undefined : stakedOf(table, vaultOpen === null ? 0 : feeFor(vaultOpen, table.game), vaultOpen?.chainId ?? 0, vaultOpen?.balances?.free);
-
-    derived paidSeat = seated && table?.stake !== undefined;
+    derived staked = lobby.staked(table);
 
     effect
     {
-        if (paidSeat)
+        if (seated && table?.stake !== undefined)
         {
-            onCleanup(vaults.listen());
+            onCleanup((table.stakeCurrency === 'gram' ? grams : vaults).listen());
         }
     }
 
@@ -824,10 +821,13 @@ export default component PlayPage()
 
     const again = starter(async (tableId) =>
     {
-        if (table?.stake === undefined)
+        // Free and Gram rematches sign nothing: saying ready again is the whole consent,
+        // and for Gram the server debits and deals once everybody has.
+        if (table?.stakeCurrency !== 'nura')
         {
-            await lobby.again(tableId, board.match()?.id);
-            return;
+            // Short of the Gram stake, the result already said so with the Wallet link,
+            // and the server's gram-funds refusal is the toast if they ask anyway.
+            return lobby.again(tableId, board.match()?.id);
         }
 
         if (staked?.short !== undefined)
@@ -1129,7 +1129,7 @@ export default component PlayPage()
                                     paused,
                                     onStart: startable ? () => void begin() : undefined,
                                     onSit: standing && seatOffered ? () => void sitDown() : undefined,
-                                    onInvite: () => inviteTo(shown.id),
+                                    onInvite: () => lobby.inviteSheet(shown.id),
                                     onCopyLink: () => void copyLink(),
                                     onLeave: () => void leave(null),
                                     onClose: amHost && lobbyOpen ? () => void end() : undefined

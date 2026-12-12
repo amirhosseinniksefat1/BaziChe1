@@ -121,7 +121,13 @@ import type {
     GramChallenge,
     GramDepositInfo,
     GramLinkInput,
-    GramClientDiagnostic
+    GramClientDiagnostic,
+    GramWithdrawInfo,
+    GramWithdrawInput,
+    GramWithdrawal,
+    GramHistory,
+    AdminGramRake,
+    StakeCurrency
 } from './schemas.ts';
 import type { Infer } from '@azerothjs/schema';
 import type { tournamentCreateInput, tournamentList, tournamentsQuery, AdminRate, adminRateInput, AdminTournament, AdminTournaments, TournamentDetail, adminTournamentRemove, adminTournamentSwitch, adminTournamentTime, adminTournamentsQuery, adminMinterInput, adminMinterSentInput, adminCampaignInput, adminCampaignMove, adminCampaignsQuery, adminRewardDecision, adminRewardsQuery, adminCheckClose, adminChecksQuery, adminClearInput, adminGameInput, adminLiftInput, adminNoticeEnd, adminNoticeInput, adminSeasonStart, adminMatchesQuery, adminLiveQuery, adminTablesQuery, adminNoteInput, adminPeopleQuery, adminReportsQuery, adminReviewInput, adminGiveInput, adminTakeInput, adminShopFeatureInput, adminShopItemInput, adminShopRepriceInput, adminShopOrdersQuery, adminShopRefundInput, adminSignOutInput, adminMinorInput, adminSuspendInput, adminVoidInput, adminCloseInput, matchEvent, shopBalance, shopEarnings, shopOrders, staffInput, staffLogQuery } from './schemas.ts';
@@ -408,7 +414,7 @@ export interface TournamentPort
 
 export interface TablePort
 {
-    quick(me: string, input: QuickAsk & { game: string; voice: VoiceScope; stake?: string; signature?: string }): Promise<TableSummary>;
+    quick(me: string, input: QuickAsk & { game: string; voice: VoiceScope; stake?: string; stakeCurrency?: StakeCurrency; signature?: string }): Promise<TableSummary>;
 
     quickStake(me: string, game: string, stake: string): Promise<StakeTerms>;
 
@@ -440,6 +446,7 @@ export interface TablePort
         invitees: string[];
         roomId?: string;
         stake?: string;
+        stakeCurrency?: StakeCurrency;
     }): Promise<TableSummary>;
 
     /**
@@ -1054,6 +1061,9 @@ export interface AdminPort
 
     setStakeRate(me: string, input: Infer<typeof adminRateInput>): Promise<AdminRate | null>;
 
+    /** The owner's Gram rake total and newest entries; null to anybody who is not the owner. */
+    gramRake(me: string): Promise<AdminGramRake | null>;
+
     putNotice(me: string, input: Infer<typeof adminNoticeInput>): Promise<AdminNotice | null>;
 
     endNotice(me: string, input: Infer<typeof adminNoticeEnd>): Promise<AdminNotice | null>;
@@ -1155,6 +1165,15 @@ export interface GramPort
 
     /** Scan the house wallet now and answer with the refreshed state. */
     checkDeposits(me: string): Promise<GramState>;
+
+    /** Where a withdrawal would go, its minimum and fee, and whether withdrawals are open. */
+    withdrawInfo(me: string): Promise<GramWithdrawInfo>;
+
+    /** Debit the balance and send to the linked wallet; the request id makes a retry safe. */
+    withdraw(me: string, input: GramWithdrawInput): Promise<GramWithdrawal>;
+
+    /** Newest ledger movements and withdrawals, for the wallet page. */
+    history(me: string): Promise<GramHistory>;
 
     /** One line for the server log saying where a connect or deposit stopped. */
     noteClientDiagnostic(diagnostic: GramClientDiagnostic): void;

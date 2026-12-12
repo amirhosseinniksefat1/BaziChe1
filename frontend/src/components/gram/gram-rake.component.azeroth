@@ -1,0 +1,84 @@
+import { createResource } from 'azerothjs';
+
+import { client } from '../../api.ts';
+import { copyText } from '../../lib/clipboard.ts';
+import { gramOf, shortGramAddress } from '../../lib/gram.ts';
+import type { GameId } from '../../data/games.ts';
+import { useCatalogue } from '../../stores/catalogue.store.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+import IconButton from '../ui/icon-button.component.azeroth';
+import Panel from '../ui/panel.component.azeroth';
+
+/**
+ * The owner's Gram rake income: the posted total on the house rake account and
+ * the newest pots it came from.
+ *
+ * The endpoint is owner-only and answers 404 to everybody else, so this section
+ * simply does not exist for a reader who is not the owner - no locked door, no
+ * hint that there is income to see. That is what lets the same component sit on
+ * the Wallet page (where the owner actually looks at money) and in the admin
+ * money surface (where staff look), rendering in both only for the owner.
+ */
+export default component GramRake(props: { class?: string })
+{
+    const locale = useLocale();
+    const catalogue = useCatalogue();
+
+    const read = createResource(() => client.admin.gramRake(), { name: 'admin.gramRake' });
+
+    derived held = read.error() === null ? (read.data() ?? null) : null;
+
+    derived entries = held?.entries ?? [];
+
+    const gameName = (game: string | undefined): string =>
+    {
+        if (game === undefined || !catalogue.games.some((entry) => entry.id === game))
+        {
+            return locale.t('gram.rakeFromGame');
+        }
+
+        return locale.t('gram.rakeFrom', { game: locale.t(catalogue.byId(game as GameId).nameKey) });
+    };
+
+    <Show when={ held !== null }>
+        <Panel section stack="md" labelledBy="gram-rake-title" class={ props.class } data-gram-rake>
+            <h2 id="gram-rake-title" class="text-ui-lg font-semibold text-text">{ locale.t('gram.rakeTitle') }</h2>
+            <p class="text-ui-base text-muted">{ locale.t('gram.rakeLead', { network: held?.network ?? '' }) }</p>
+
+            <dl class="divide-y divide-line rounded-panel border border-line bg-field">
+                <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                    <dt class="text-ui-sm text-muted">{ locale.t('gram.rakeTotal') }</dt>
+                    <dd class="text-ui-2xl font-bold text-text"><span class="tally">{ gramOf(held?.totalNano ?? '0') }</span> GRAM</dd>
+                </div>
+                <Show when={ held?.rakeWallet !== undefined }>
+                    <div class="flex items-center justify-between gap-3 px-4 py-3">
+                        <dt class="text-ui-sm text-muted">{ locale.t('gram.rakeWallet') }</dt>
+                        <dd class="flex items-center gap-1">
+                            <span class="text-ui-md font-semibold text-text" title={ held?.rakeWallet }>{ shortGramAddress(held?.rakeWallet) }</span>
+                            <IconButton icon="copy" label={ locale.t('gram.rakeWallet') } variant="ghost" size="sm"
+                                onClick={ () => void copyText(held?.rakeWallet ?? '', 'gram.copied') } />
+                        </dd>
+                    </div>
+                </Show>
+            </dl>
+
+            <Show when={ entries.length === 0 }>
+                <p class="text-ui-sm text-muted">{ locale.t('gram.rakeEmpty') }</p>
+            </Show>
+
+            <Show when={ entries.length > 0 }>
+                <ul class="divide-y divide-line rounded-panel border border-line bg-field">
+                    <For each={ entries } key={ (entry) => `${ entry.betId }-${ entry.at }` } let={ entry }>
+                        <li class="flex items-baseline justify-between gap-3 px-4 py-3">
+                            <span class="flex min-w-0 flex-col">
+                                <span class="truncate text-ui-sm font-semibold text-text">{ gameName(entry.game) }</span>
+                                <span class="text-ui-xs text-muted">{ locale.date(Date.parse(entry.at), { dateStyle: 'medium', timeStyle: 'short' }) }</span>
+                            </span>
+                            <span class="shrink-0 text-ui-md font-semibold text-text">+<span class="tally">{ gramOf(entry.amountNano) }</span> GRAM</span>
+                        </li>
+                    </For>
+                </ul>
+            </Show>
+        </Panel>
+    </Show>
+}

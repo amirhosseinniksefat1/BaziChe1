@@ -14,6 +14,7 @@ import { copyText } from '../../lib/clipboard.ts';
 import { leave, useShell } from '../../stores/shell.store.ts';
 import { faceOf } from '../../lib/clocks.ts';
 import { nuraOf } from '../../lib/nura.ts';
+import { gramOf } from '../../lib/gram.ts';
 
 export default component PlayHeader(props: { table: TableSummary; others: TableSummary[]; tools?: Child; compact?: boolean; bare?: boolean; class?: string })
 {
@@ -49,7 +50,11 @@ export default component PlayHeader(props: { table: TableSummary; others: TableS
 
     derived clockFace = props.table.clock === undefined ? '' : faceOf(locale, props.table.clock);
 
-    derived stakeFigure = locale.n(nuraOf(props.table.stake ?? '0'), { maximumFractionDigits: 4 });
+    derived gram = props.table.stakeCurrency === 'gram';
+
+    derived stakeFigure = gram
+        ? gramOf(props.table.stake ?? '0')
+        : locale.n(nuraOf(props.table.stake ?? '0'), { maximumFractionDigits: 4 });
 
     const connection = useConnection();
 
@@ -85,7 +90,7 @@ export default component PlayHeader(props: { table: TableSummary; others: TableS
                                         <span class="tally shrink-0" data-clock><span class="sr-only">{ locale.t('create.clock') } </span>{ clockFace }</span>
                                     </Show>
                                     <Show when={ paid }>
-                                        <span class="shrink-0 rounded-full bg-madder px-1.5 text-ui-2xs font-semibold text-bright-ink" data-stake><span class="sr-only">{ locale.t('create.stake') } </span><span class="tally">{ stakeFigure }</span> NURA</span>
+                                        <span class="shrink-0 rounded-full bg-madder px-1.5 text-ui-2xs font-semibold text-bright-ink" data-stake><span class="sr-only">{ locale.t('create.stake') } </span><span class="tally">{ stakeFigure }</span> { gram ? 'GRAM' : 'NURA' }</span>
                                     </Show>
                                     <Show when={ voiced }>
                                         { () =>
