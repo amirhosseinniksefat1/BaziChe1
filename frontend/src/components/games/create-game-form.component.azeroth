@@ -166,7 +166,7 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
     derived short = gramShort || (staked && BigInt(free) < BigInt(wager ?? '0'));
 
     derived shortLine = gramShort
-        ? locale.t('create.stake.gramShort', { free: gramOf(grams.balanceNano()) })
+        ? locale.t('create.stake.gramShort', { free: gramOf(grams.playableNano()) })
         : locale.t('create.stake.short', { free: locale.n(nuraOf(free), { maximumFractionDigits: 4 }) });
 
     derived barred = gramWager === null && paying && !payable;

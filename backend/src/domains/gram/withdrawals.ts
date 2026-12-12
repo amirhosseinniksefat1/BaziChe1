@@ -4,7 +4,7 @@ import { rowsOf } from '../../lib/rows.ts';
 import { tableRefusal } from '../table/service.ts';
 import { insertLedgerPairs } from './betting.ts';
 import type { GramSender } from './house-wallet.ts';
-import { HOUSE_ACCOUNT, nanoOf, userAccount } from './policy.ts';
+import { bonusAccount, HOUSE_ACCOUNT, nanoOf, userAccount } from './policy.ts';
 import { tonAddressFriendly, type TonNetwork } from './ton-proof.ts';
 
 /**
@@ -28,6 +28,20 @@ export interface GramWithdrawalsConfig
     /** The fee taken out of the amount, nanoGram. The wallet receives amount - fee. */
     feeNano: bigint;
     /**
+     * The deposit gate: an account that has held bonus Gram may not withdraw
+     * until its posted real deposits total this much or more (default 1 GRAM) -
+     * bonus winnings wait until the player has charged the account once.
+     * Zero turns the gate off.
+     */
+    depositGateNano?: bigint;
+    /**
+     * Wagering requirement, as basis points of bonus granted (30000 = 3x):
+     * bonus winnings unlock only once bonus-funded stakes wagered reach this
+     * multiple of all bonus ever granted (welcome + admin). Refunded stakes
+     * do not count. Zero turns it off.
+     */
+    wagerMultiplierBps?: number;
+    /**
      * The house sender, resolved lazily and memoised: deriving it is async and
      * the composition root is not. Null while no seed is configured, the seed
      * is not a mnemonic, or it derives a wallet that is not the house wallet -
@@ -44,6 +58,16 @@ export interface GramWithdrawInfoView
     minNano: string;
     feeNano: string;
     balanceNano: string;
+    /** True while the deposit gate holds this account's withdrawals (bonus held, no qualifying deposit yet). */
+    depositRequired: boolean;
+    /** The posted real deposit that lifts the gate, nanoGram. */
+    depositGateNano: string;
+    /** Bonus-funded stakes wagered so far (refunds excluded), nanoGram. */
+    wageredNano: string;
+    /** Wagering total required to unlock withdrawals, nanoGram; 0 when none. */
+    wageringRequiredNano: string;
+    /** Wagering still to go, nanoGram; 0 when the requirement is met. */
+    wageringRemainingNano: string;
     /** The linked wallet the money would go to, absent until one is linked. */
     destination?: { address: string; rawAddress: string };
 }
@@ -71,7 +95,9 @@ export interface GramHistoryView
      * which carries the pending/sent/failed state the ledger row cannot.
      */
     entries: {
-        kind: 'deposit' | 'bet' | 'payout' | 'refund' | 'fee' | 'adjustment';
+        kind: 'deposit' | 'bet' | 'payout' | 'refund' | 'fee' | 'bonus' | 'adjustment';
+        /** True when the movement was virtual bonus Gram, not the withdrawable balance. */
+        bonus: boolean;
         deltaNano: string;
         status: 'pending' | 'posted' | 'reversed';
         reference: string;
@@ -278,16 +304,77 @@ export function createGramWithdrawals(db: DataSource, config: GramWithdrawalsCon
             [config.network, userAccount(me)]
         ))[0]?.balance ?? '0');
 
+    const depositGateNano = config.depositGateNano ?? 1_000_000_000n;
+
+    /**
+     * Whether the deposit gate holds this account: it has been granted bonus
+     * Gram (welcome or admin) and has not yet made a posted real deposit at
+     * or above the gate. Bonus play is never gated - only taking money out.
+     */
+    const depositRequired = async (runner: DataSource | EntityManager, me: string): Promise<boolean> =>
+    {
+        if (depositGateNano <= 0n)
+        {
+            return false;
+        }
+        const row = rowsOf<{ bonus_held: boolean; deposited: boolean }>(await runner.query(
+            `select
+                exists (select 1 from gram_ledger
+                         where network = $1 and account_key = $3 and kind = 'bonus'
+                           and status = 'posted' and delta_nano > 0) as bonus_held,
+                coalesce((select sum(delta_nano) from gram_ledger
+                           where network = $1 and account_key = $2 and kind = 'deposit'
+                             and status = 'posted' and delta_nano > 0), 0) >= $4 as deposited`,
+            [config.network, userAccount(me), bonusAccount(me), depositGateNano.toString()]
+        ))[0];
+        return row?.bonus_held === true && row?.deposited !== true;
+    };
+
+    const wagerMultiplierBps = config.wagerMultiplierBps ?? 30_000;
+
+    /**
+     * Wagering progress, read off the ledger: granted is every posted bonus
+     * credit (welcome and admin grants alike), wagered is bonus-funded stake
+     * debits minus bonus refunds, so a drawn game cannot farm the requirement
+     * risk-free. Required is the multiplier times granted, rounded up.
+     */
+    const wagering = async (runner: DataSource | EntityManager, me: string) =>
+    {
+        const row = rowsOf<{ granted: string; wagered: string }>(await runner.query(
+            `select
+                coalesce(sum(delta_nano) filter (where kind = 'bonus' and delta_nano > 0), 0)::text as granted,
+                coalesce(-sum(delta_nano) filter (where kind = 'bet' and delta_nano < 0), 0)::text as staked,
+                coalesce(sum(delta_nano) filter (where kind = 'refund' and delta_nano > 0), 0)::text as refunded
+               from gram_ledger
+              where network = $1 and account_key = $2 and status = 'posted'`,
+            [config.network, bonusAccount(me)]
+        ))[0] as unknown as { granted: string; staked: string; refunded: string } | undefined;
+        const granted = BigInt(row?.granted ?? '0');
+        const wageredRaw = BigInt(row?.staked ?? '0') - BigInt(row?.refunded ?? '0');
+        const wagered = wageredRaw > 0n ? wageredRaw : 0n;
+        const required = wagerMultiplierBps <= 0 || granted === 0n
+            ? 0n
+            : (granted * BigInt(wagerMultiplierBps) + 9_999n) / 10_000n;
+        return { granted, wagered, required, remaining: required > wagered ? required - wagered : 0n };
+    };
+
     return {
         async withdrawInfo(me: string): Promise<GramWithdrawInfoView>
         {
-            const [house, destination, balance] = await Promise.all([sender(), linkedWallet(me), balanceOf(me)]);
+            const [house, destination, balance, gated, wager] = await Promise.all([
+                sender(), linkedWallet(me), balanceOf(me), depositRequired(db, me), wagering(db, me)
+            ]);
             return {
                 network: config.network,
                 available: house !== null,
                 minNano: config.minNano.toString(),
                 feeNano: config.feeNano.toString(),
                 balanceNano: balance.toString(),
+                depositRequired: gated,
+                depositGateNano: depositGateNano.toString(),
+                wageredNano: wager.wagered.toString(),
+                wageringRequiredNano: wager.required.toString(),
+                wageringRemainingNano: wager.remaining.toString(),
                 ...(destination === undefined
                     ? {}
                     : { destination: { address: tonAddressFriendly(destination, config.network), rawAddress: destination } })
@@ -347,6 +434,18 @@ export function createGramWithdrawals(db: DataSource, config: GramWithdrawalsCon
                 if (standing === undefined || standing.destination === null || standing.is_minor || standing.is_suspended)
                 {
                     throw tableRefusal('gram-ineligible', 'Withdrawing Gram needs a linked TON wallet and an adult, unsuspended account.');
+                }
+                const wager = await wagering(tx, me);
+                if (wager.remaining > 0n)
+                {
+                    throw tableRefusal('gram-wagering',
+                        `Bonus winnings unlock after wagering ${ Number(wager.required) / 1e9 } GRAM of bonus stakes `
+                        + `(${ Number(wager.remaining) / 1e9 } GRAM to go) and depositing real Gram once.`
+                    );
+                }
+                if (await depositRequired(tx, me))
+                {
+                    throw tableRefusal('gram-deposit-first', 'Deposit Gram once before withdrawing: bonus winnings unlock after your first real deposit.');
                 }
                 if (BigInt(standing.balance) < amount)
                 {
@@ -486,14 +585,16 @@ export function createGramWithdrawals(db: DataSource, config: GramWithdrawalsCon
         {
             const entries = rowsOf<{
                 kind: GramHistoryView['entries'][number]['kind']; delta_nano: string;
-                status: GramHistoryView['entries'][number]['status']; reference: string; created_at: Date;
+                status: GramHistoryView['entries'][number]['status']; reference: string;
+                created_at: Date; bonus: boolean;
             }>(await db.query(
-                `select kind, delta_nano::text as delta_nano, status, reference, created_at
+                `select kind, delta_nano::text as delta_nano, status, reference, created_at,
+                        account_key = $3 as bonus
                    from gram_ledger
-                  where network = $1 and account_key = $2 and kind <> 'withdrawal'
+                  where network = $1 and account_key in ($2, $3) and kind <> 'withdrawal'
                   order by created_at desc, id desc
                   limit 50`,
-                [config.network, userAccount(me)]
+                [config.network, userAccount(me), bonusAccount(me)]
             ));
             const withdrawals = rowsOf<WithdrawalRow>(await db.query(
                 `select id, user_id, amount_nano::text as amount_nano, fee_nano::text as fee_nano,
@@ -507,6 +608,7 @@ export function createGramWithdrawals(db: DataSource, config: GramWithdrawalsCon
             return {
                 entries: entries.map((row) => ({
                     kind: row.kind,
+                    bonus: row.bonus,
                     deltaNano: row.delta_nano,
                     status: row.status,
                     reference: row.reference,

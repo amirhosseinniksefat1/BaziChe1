@@ -18,8 +18,9 @@ import { User } from './user.entity.ts';
  *    worst possible day.
  *  - `kind` says why: deposit (chain -> balance), withdrawal (balance -> chain), bet
  *    (balance -> pot), payout (pot -> balance), refund (a bet given back), fee (the
- *    house's cut), adjustment (a correction, written by a person, with the reason in
- *    `reference`).
+ *    house's cut), bonus (virtual Gram granted: welcome bonus or an admin's gift,
+ *    playable but never withdrawable - see `policy.ts`), adjustment (a correction,
+ *    written by a person, with the reason in `reference`).
  *  - `status` is pending -> posted, or reversed. Only posted rows count toward a balance.
  *    A deposit is pending until its transaction is confirmed on chain; a withdrawal is
  *    pending (and the balance already debited by its posted pair - see the withdrawal
@@ -35,7 +36,7 @@ import { User } from './user.entity.ts';
  * wallet holds and owes the player. The ledger is the record of that debt.
  */
 @Check('gram_ledger_network_known', `network in ('testnet', 'mainnet')`)
-@Check('gram_ledger_kind_known', `kind in ('deposit', 'withdrawal', 'bet', 'payout', 'refund', 'fee', 'adjustment')`)
+@Check('gram_ledger_kind_known', `kind in ('deposit', 'withdrawal', 'bet', 'payout', 'refund', 'fee', 'bonus', 'adjustment')`)
 @Check('gram_ledger_status_known', `status in ('pending', 'posted', 'reversed')`)
 @Check('gram_ledger_delta_nonzero', `delta_nano <> 0`)
 @Index('gram_ledger_account_idx', ['network', 'accountKey', 'status'])
@@ -54,7 +55,7 @@ export class GramLedgerEntry
     @Column({ type: 'varchar', length: 8 })
     network!: 'testnet' | 'mainnet';
 
-    /** 'house', or 'user:<uuid>'. The account this row moves. */
+    /** 'house', 'house:rake', 'house:bonus', 'pot:<betId>', 'user:<uuid>' or 'bonus:<uuid>'. */
     @Column({ name: 'account_key', type: 'varchar', length: 48 })
     accountKey!: string;
 
@@ -63,7 +64,7 @@ export class GramLedgerEntry
     userId!: string | null;
 
     @Column({ type: 'varchar', length: 16 })
-    kind!: 'deposit' | 'withdrawal' | 'bet' | 'payout' | 'refund' | 'fee' | 'adjustment';
+    kind!: 'deposit' | 'withdrawal' | 'bet' | 'payout' | 'refund' | 'fee' | 'bonus' | 'adjustment';
 
     @Column({ type: 'varchar', length: 8, default: 'posted' })
     status!: 'pending' | 'posted' | 'reversed';

@@ -48,6 +48,12 @@ export default component GramSummary(props: { class?: string })
                     <dt class="text-ui-sm text-muted">{ locale.t('gram.balance') }</dt>
                     <dd class="text-ui-2xl font-bold text-text"><span class="tally">{ gramOf(held?.balanceNano ?? '0') }</span> GRAM</dd>
                 </div>
+                <Show when={ BigInt(held?.bonusNano ?? '0') > 0n }>
+                    <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                        <dt class="text-ui-sm text-muted">{ locale.t('gram.bonusBalance') }</dt>
+                        <dd class="text-ui-md font-semibold text-text"><span class="tally">{ gramOf(held?.bonusNano ?? '0') }</span> GRAM</dd>
+                    </div>
+                </Show>
                 <Show when={ held?.wallet !== undefined }>
                     <div class="flex items-baseline justify-between gap-3 px-4 py-3">
                         <dt class="text-ui-sm text-muted">{ locale.t('wallet.address') }</dt>

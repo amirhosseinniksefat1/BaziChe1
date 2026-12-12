@@ -279,6 +279,8 @@ import {
     gramWithdrawal,
     gramHistory,
     adminGramRake,
+    adminGramGrant,
+    adminGramGrantInput,
     socialGraph,
     suggestionList,
     walletSignIn,
@@ -836,6 +838,9 @@ export function buildApi(ports: Ports)
 
             gramRake: routes.get('/money/gram-rake', { output: adminGramRake },
                 async (context) => onlyAdmin(await ports.admin.gramRake(context.principal.userId))),
+
+            gramGrant: routes.post('/money/gram-grant', { input: adminGramGrantInput, output: adminGramGrant },
+                async (context) => onlyAdmin(await ports.admin.gramGrant(context.principal.userId, context.input))),
 
             setStakeRate: routes.post('/money/rate', { input: adminRateInput, output: adminRate },
                 async (context) => onlyAdmin(await ports.admin.setStakeRate(context.principal.userId, context.input))),

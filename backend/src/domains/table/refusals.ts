@@ -41,6 +41,9 @@ export const TABLE_REFUSALS = {
     'gram-amount': 422,
     'gram-withdraw-off': 409,
     'gram-withdraw-min': 422,
+    'gram-deposit-first': 409,
+    'gram-rating': 409,
+    'gram-wagering': 409,
     'gram-request': 409
 } as const satisfies Record<string, 404 | 409 | 422>;
 

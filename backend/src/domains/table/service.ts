@@ -22,6 +22,7 @@ import type { SocialService } from '../social/service.ts';
 import { cubeLive } from '../match/backgammon/cube.ts';
 import type { EscrowState } from '../stake/policy.ts';
 import { chairFor, quickOf, type QuickAsk, type QuickFilter } from './quick.ts';
+import { DEFAULT_RATING_BAND, UNRATED, bandExempt, ratingGap, withinBand } from './skill.ts';
 import { TABLE_REFUSALS, type TableRefusal } from './refusals.ts';
 import { clockFor, isClock } from './clocks.ts';
 import { guestChairs, teamsOf, type Partners } from './teams.ts';
@@ -66,6 +67,9 @@ export interface SeatRow
 
     ready: boolean;
     host: boolean;
+
+    /** Rating at this table's game, 1200 when unrated; null on an empty chair. */
+    rating: number | null;
 }
 
 export interface MoneyRow
@@ -318,7 +322,10 @@ const tableQuery = (db: DataSource, me: string) => db.getRepository(Table)
                        'who',     (select u.handle::text from users u where u.id = s.user_id),
                        'invited', (select u.handle::text from users u where u.id = s.invited_id),
                        'ready',   s.ready,
-                       'host',    coalesce(s.user_id = t.host_id, false)
+                       'host',    coalesce(s.user_id = t.host_id, false),
+                       'rating',  case when s.user_id is null then null
+                                       else coalesce((select ps.rating from player_stats ps
+                                                       where ps.user_id = s.user_id and ps.game = t.game), 1200) end
                    ) order by s.seat),
                    '[]'::jsonb)
             from table_seats s where s.table_id = t.id)`,
@@ -628,8 +635,9 @@ const letGo = async (tx: EntityManager, lead: string) =>
     return left;
 };
 
-export function createTableService(db: DataSource, social: SocialService)
+export function createTableService(db: DataSource, social: SocialService, options: { gramRatingBand?: number } = {})
 {
+    const ratingBand = options.gramRatingBand ?? DEFAULT_RATING_BAND;
     const searches = keyedQueue();
 
     const mustHaveRoom = async (me: string, from: DataSource | EntityManager = db) =>
@@ -792,10 +800,30 @@ export function createTableService(db: DataSource, social: SocialService)
                 const left = want.filter.mode === 'live' ? await letGo(tx, lead) : [];
                 const gone = left.length === 0 ? {} : { left };
 
-                const candidates = await compatible(tx, lead, ask.game, want.filter, stake, ask.stakeCurrency ?? 'nura')
+                const banded = stake !== null && ask.stakeCurrency === 'gram' && ratingBand > 0;
+                const myRating = banded
+                    ? (await tx.query(
+                        `select coalesce((select rating from player_stats where user_id = $1 and game = $2), ${ UNRATED }) as rating`,
+                        [lead, ask.game]
+                    ))[0].rating as number
+                    : UNRATED;
+
+                const found = await compatible(tx, lead, ask.game, want.filter, stake, ask.stakeCurrency ?? 'nura')
                     .select('t.id', 'id')
                     .addSelect('t.teams', 'teams')
                     .addSelect(`(select coalesce(array_agg(s.user_id::text), '{}') from table_seats s where s.table_id = t.id and s.user_id is not null)`, 'occupants')
+                    .addSelect(
+                        `(select coalesce(array_agg(coalesce(ps.rating, ${ UNRATED }) order by s.seat), '{}')
+                            from table_seats s
+                            left join player_stats ps on ps.user_id = s.user_id and ps.game = t.game
+                           where s.table_id = t.id and s.user_id is not null)`,
+                        'ratings'
+                    )
+                    .addSelect(
+                        `(select coalesce(floor(extract(epoch from now() - min(s.joined_at)))::int, 0)
+                            from table_seats s where s.table_id = t.id and s.user_id is not null)`,
+                        'waited'
+                    )
                     .andWhere('not exists (select 1 from table_seats s where s.table_id = t.id and s.user_id = :lead)')
                     .andWhere(
                         `exists (select 1 from table_seats s
@@ -813,8 +841,20 @@ export function createTableService(db: DataSource, social: SocialService)
                     .orderBy('(select count(*) from table_seats s where s.table_id = t.id and s.user_id is null)', 'ASC')
                     .addOrderBy('(select count(*) from table_seats s where s.table_id = t.id and s.user_id is not null and not s.ready)', 'ASC')
                     .addOrderBy('t.created_at', 'ASC')
-                    .limit(QUICK_CANDIDATES)
-                    .getRawMany<{ id: string; teams: boolean; occupants: string[] }>();
+                    .limit(banded ? QUICK_CANDIDATES * 4 : QUICK_CANDIDATES)
+                    .getRawMany<{ id: string; teams: boolean; occupants: string[]; ratings: number[]; waited: number }>();
+
+                /**
+                 * Gram quick play is skill-banded (`skill.ts`): a table only
+                 * takes the searcher when everybody seated is within the band
+                 * for how long that table has waited, and the closest rating
+                 * match is tried first. Free and NURA searches are untouched.
+                 */
+                const candidates = banded
+                    ? found
+                        .filter((candidate) => withinBand(ratingBand, myRating, candidate.ratings, candidate.waited))
+                        .sort((a, b) => ratingGap(myRating, a.ratings) - ratingGap(myRating, b.ratings))
+                    : found;
 
                 const here = want.filter.mode === 'live' ? present(candidates.flatMap((candidate) => candidate.occupants)) : null;
                 let away = 0;
@@ -1248,6 +1288,31 @@ export function createTableService(db: DataSource, social: SocialService)
             if (table.tournament !== null)
             {
                 throw tableRefusal('table-closed', 'That table is part of a tournament.');
+            }
+
+            /**
+             * Joining a public Gram table by hand is matchmaking too, so the
+             * skill band applies with the widening the table's age has earned.
+             * Non-public tables and a chair held for this joiner are exempt
+             * (`skill.ts`): an invited game is chosen, not farmed.
+             */
+            if (ratingBand > 0 && table.stake !== null && table.stake_currency === 'gram')
+            {
+                const row = (await db.query(
+                    `select
+                        exists (select 1 from table_seats s where s.table_id = $1 and s.invited_id = $2) as invited,
+                        coalesce((select rating from player_stats where user_id = $2 and game = $3), ${ UNRATED }) as mine,
+                        coalesce((select array_agg(coalesce(ps.rating, ${ UNRATED }) order by s.seat)
+                                    from table_seats s
+                                    left join player_stats ps on ps.user_id = s.user_id and ps.game = $3
+                                   where s.table_id = $1 and s.user_id is not null), '{}') as ratings`,
+                    [tableId, me, table.game]
+                ))[0] as { invited: boolean; mine: number; ratings: number[] };
+                const waited = Math.max(0, (Date.now() - new Date(table.created_at).getTime()) / 1000);
+                if (!bandExempt(table.privacy, row.invited) && !withinBand(ratingBand, row.mine, row.ratings, waited))
+                {
+                    throw tableRefusal('gram-rating', 'The rating gap at this table is too large for Gram play. Quick play will pair you with players near your rating.');
+                }
             }
 
             await mustHaveRoom(me);

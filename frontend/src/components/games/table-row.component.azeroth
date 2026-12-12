@@ -38,6 +38,13 @@ export default component TableRow(props: { table: TableSummary })
 
     derived gram = props.table.stakeCurrency === 'gram';
 
+    derived ratings = props.table.chairs.flatMap((chair) => chair.rating === undefined ? [] : [chair.rating]);
+
+    derived ratingRange = ratings.length === 0 ? '' : locale.t('tables.ratingRange', {
+        min: locale.n(Math.min(...ratings)),
+        max: locale.n(Math.max(...ratings))
+    });
+
     derived stakeFigure = gram
         ? gramOf(props.table.stake ?? '0')
         : locale.n(nuraOf(props.table.stake ?? '0'), { maximumFractionDigits: 4 });
@@ -60,6 +67,9 @@ export default component TableRow(props: { table: TableSummary })
                 </Show>
                 <Show when={ clocked }>
                     <span class="tally shrink-0 rounded-full border border-line px-1.5 text-ui-2xs font-semibold text-muted" data-clock><span class="sr-only">{ locale.t('create.clock') } </span>{ clockFace }</span>
+                </Show>
+                <Show when={ gram && ratingRange !== '' }>
+                    <span class="tally shrink-0 rounded-full border border-line px-1.5 text-ui-2xs font-semibold text-muted" data-rating>{ ratingRange }</span>
                 </Show>
                 <span class="tally shrink-0 text-ui-xs text-faint">{ props.table.code }</span>
             </span>

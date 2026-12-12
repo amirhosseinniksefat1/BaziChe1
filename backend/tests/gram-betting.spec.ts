@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { DataSource, EntityManager } from 'typeorm';
 
 import { createGramBetting, refundGramIn, settleGramIn } from '../src/domains/gram/betting.ts';
-import { settlementOf, stakeTiersOf } from '../src/domains/gram/policy.ts';
+import { payoutSplitOf, settlementOf, stakeTiersOf } from '../src/domains/gram/policy.ts';
 
 const HOUSE = `0:${ 'aa'.repeat(32) }`;
 const TABLE = '11111111-1111-4111-8111-111111111111';
@@ -50,6 +50,10 @@ const fakeDb = () =>
         .filter((row) => row.accountKey === `user:${ id }` && row.status === 'posted')
         .reduce((total, row) => total + row.delta, 0n);
 
+    const bonusBalance = (id: string) => ledger
+        .filter((row) => row.accountKey === `bonus:${ id }` && row.status === 'posted')
+        .reduce((total, row) => total + row.delta, 0n);
+
     const standing = (id: string) =>
     {
         const held = users.get(id);
@@ -58,7 +62,8 @@ const fakeDb = () =>
             is_minor: held.minor,
             is_suspended: held.suspended,
             linked: held.linked,
-            balance: balance(id).toString()
+            balance: balance(id).toString(),
+            bonus: bonusBalance(id).toString()
         };
     };
 
@@ -147,6 +152,12 @@ const fakeDb = () =>
         {
             return players.map((one) => ({ ...one }));
         }
+        if (sql.includes("kind = 'bet'") && sql.includes('delta_nano < 0'))
+        {
+            return ledger
+                .filter((row) => row.kind === 'bet' && row.reference === String(params[1]) && row.delta < 0n)
+                .map((row) => ({ account_key: row.accountKey, user_id: row.userId, delta_nano: row.delta.toString() }));
+        }
         if (sql.includes('as players'))
         {
             const sum = (match: (row: LedgerRow) => boolean) => ledger
@@ -157,6 +168,9 @@ const fakeDb = () =>
                 rake: sum((row) => row.accountKey === String(params[1]) && row.status === 'posted'),
                 players: sum((row) => row.accountKey.startsWith('user:') && row.status === 'posted'),
                 pots: sum((row) => row.accountKey.startsWith('pot:') && row.status === 'posted'),
+                bonus_balances: sum((row) => row.accountKey.startsWith('bonus:') && row.status === 'posted'),
+                bonus_in_pots: sum((row) => row.accountKey.startsWith('bonus:') && row.kind === 'bet'
+                    && bets.some((bet) => bet.id === row.reference && bet.state === 'open')),
                 pending_deposits: sum((row) => row.accountKey.startsWith('user:') && row.status === 'pending')
             }];
         }
@@ -221,6 +235,18 @@ const fakeDb = () =>
         get bets() { return bets; },
         get chairs() { return chairs; },
         balance,
+        bonusBalance,
+        seedBonus(id: string, nano: bigint)
+        {
+            ledger.push({
+                accountKey: `bonus:${ id }`, userId: id, kind: 'bonus', status: 'posted',
+                delta: nano, key: `seed-bonus:${ id }:${ ledger.length }`, reference: 'welcome-bonus', createdAt: new Date()
+            });
+            ledger.push({
+                accountKey: 'house:bonus', userId: null, kind: 'bonus', status: 'posted',
+                delta: -nano, key: `seed-bonus:${ id }:${ ledger.length }:house`, reference: 'welcome-bonus', createdAt: new Date()
+            });
+        },
         seed(id: string, nano: bigint, over: Partial<{ minor: boolean; suspended: boolean; linked: boolean }> = {})
         {
             users.set(id, { minor: false, suspended: false, linked: true, ...over });
@@ -572,5 +598,143 @@ describe('gram owner money summary', () =>
         expect(reads).toBe(2);
         expect(stale.houseBalanceNano).toBe('700000000');
         expect(stale.houseBalanceAt).toBe(new Date(1_000_000).toISOString());
+    });
+});
+
+describe('gram bonus betting', () =>
+{
+    it('splits payout and rake in the pot bonus:real ratio, conserving both', () =>
+    {
+        // Heads-up 0.5 each, one stake all bonus: pot 1, half bonus.
+        const split = payoutSplitOf(500_000_000n, 2, 1000, 1, 500_000_000n);
+        expect(split.shareNano).toBe(900_000_000n);
+        expect(split.bonusSharesNano).toEqual([450_000_000n]);
+        expect(split.rakeBonusNano).toBe(50_000_000n);
+        expect(split.rakeRealNano).toBe(50_000_000n);
+        // Pure bonus pot: pure bonus out, no real rake.
+        const pure = payoutSplitOf(100_000_000n, 2, 1000, 1, 200_000_000n);
+        expect(pure.bonusSharesNano).toEqual([180_000_000n]);
+        expect(pure.rakeRealNano).toBe(0n);
+        expect(pure.rakeBonusNano).toBe(20_000_000n);
+        // Team win, odd nanos: bonus parts sum to the bonus payout exactly.
+        const team = payoutSplitOf(100_000_001n, 4, 1000, 3, 123_456_789n);
+        const bonusOut = team.bonusSharesNano.reduce((a, b) => a + b, 0n) + team.rakeBonusNano;
+        expect(bonusOut).toBe(123_456_789n);
+        expect(team.bonusSharesNano.every((part) => part <= team.shareNano)).toBe(true);
+        expect(team.rakeBonusNano + team.rakeRealNano).toBe(team.rakeNano);
+    });
+
+    it('stakes bonus first: a bonus-only player can play, and wins only bonus from a bonus pot', async () =>
+    {
+        const { fake, betting, tx } = setup();
+        fake.seed(user(1), 0n);
+        fake.seed(user(2), 0n);
+        fake.seedBonus(user(1), 2_000_000_000n);
+        fake.seedBonus(user(2), 2_000_000_000n);
+        fake.seat([user(1), user(2)]);
+        fake.setTable({ amount: '100000000' });
+
+        const locked = await betting.lockIfReady(TABLE);
+        expect(locked.locked).not.toBeNull();
+        expect(fake.bonusBalance(user(1))).toBe(1_900_000_000n);
+        expect(fake.balance(user(1))).toBe(0n);
+
+        await settleGramIn(tx, MATCH, [0]);
+        // Pot 0.2 all bonus, rake 0.02, winner takes 0.18 - all of it bonus.
+        // No withdrawable Gram was minted between two bonus accounts.
+        expect(fake.bonusBalance(user(1))).toBe(2_080_000_000n);
+        expect(fake.balance(user(1))).toBe(0n);
+        expect(fake.bonusBalance(user(2))).toBe(1_900_000_000n);
+        expect(fake.accountSum('house:rake')).toBe(0n);
+        expect(fake.accountSum('house:bonus')).toBe(-3_980_000_000n);
+        expect(fake.accountSum(`pot:${ locked.locked }`)).toBe(0n);
+    });
+
+    it('pays real winnings in proportion to the real stakes beaten', async () =>
+    {
+        const { fake, betting, tx } = setup();
+        fake.seed(user(1), 0n);
+        fake.seedBonus(user(1), 2_000_000_000n);
+        fake.seed(user(2), 1_000_000_000n);
+        fake.seat([user(1), user(2)]);
+        fake.setTable({ amount: '100000000' });
+        await betting.lockIfReady(TABLE);
+
+        await settleGramIn(tx, MATCH, [0]);
+        // Pot 0.2 half bonus: share 0.18 splits 0.09 bonus / 0.09 real,
+        // rake 0.02 splits 0.01 / 0.01.
+        expect(fake.bonusBalance(user(1))).toBe(1_990_000_000n);
+        expect(fake.balance(user(1))).toBe(90_000_000n);
+        expect(fake.balance(user(2))).toBe(900_000_000n);
+        expect(fake.accountSum('house:rake')).toBe(10_000_000n);
+        expect(fake.accountSum('house:bonus')).toBe(-1_990_000_000n);
+    });
+
+    it('debits a mixed stake bonus-first and refunds the exact mix on a draw', async () =>
+    {
+        const { fake, betting, tx } = setup();
+        fake.seed(user(1), 1_000_000_000n);
+        fake.seedBonus(user(1), 300_000_000n);
+        fake.seed(user(2), 1_000_000_000n);
+        fake.seat([user(1), user(2)]);
+        await betting.lockIfReady(TABLE);
+        // Stake 0.5: 0.3 bonus + 0.2 real from user 1.
+        expect(fake.bonusBalance(user(1))).toBe(0n);
+        expect(fake.balance(user(1))).toBe(800_000_000n);
+
+        await settleGramIn(tx, MATCH, []);
+        expect(fake.bonusBalance(user(1))).toBe(300_000_000n);
+        expect(fake.balance(user(1))).toBe(1_000_000_000n);
+        expect(fake.balance(user(2))).toBe(1_000_000_000n);
+        expect(fake.accountSum('house:rake')).toBe(0n);
+    });
+
+    it('splits a team win between winning seats in the pot ratio', async () =>
+    {
+        const { fake, betting, tx } = setup();
+        for (const n of [1, 2, 3, 4])
+        {
+            fake.seed(user(n), 0n);
+            fake.seedBonus(user(n), 2_000_000_000n);
+        }
+        fake.seed(user(2), 0n);
+        fake.seat([user(1), user(2), user(3), user(4)]);
+        fake.setTable({ amount: '100000000' });
+        await betting.lockIfReady(TABLE);
+        await settleGramIn(tx, MATCH, [0, 2]);
+        // Pot 0.4 all bonus, rake 0.04, each winner 0.18 bonus.
+        expect(fake.bonusBalance(user(1))).toBe(2_080_000_000n);
+        expect(fake.bonusBalance(user(3))).toBe(2_080_000_000n);
+        expect(fake.balance(user(1))).toBe(0n);
+        expect(fake.accountSum('house:rake')).toBe(0n);
+    });
+
+    it('refuses a seat whose bonus plus real does not cover the stake', async () =>
+    {
+        const { fake, betting } = setup();
+        fake.seed(user(1), 100_000_000n);
+        fake.seedBonus(user(1), 100_000_000n);
+        expect(await codeOf(betting.checkSeat(user(1), 500_000_000n))).toBe('gram-funds');
+        await betting.checkSeat(user(1), 200_000_000n);
+    });
+
+    it('reports bonus outstanding apart from money owed, and real pots only in the surplus', async () =>
+    {
+        const { fake, betting } = setup(HOUSE, { readHouseBalance: async () => 1_000_000_000n });
+        fake.seed(user(1), 500_000_000n);
+        fake.seedBonus(user(1), 2_000_000_000n);
+        fake.seed(user(2), 0n);
+        fake.seedBonus(user(2), 2_000_000_000n);
+        fake.seat([user(1), user(2)]);
+        fake.setTable({ amount: '100000000' });
+        await betting.lockIfReady(TABLE);
+
+        const report = await betting.rakeReport();
+        // Both stakes were bonus: nothing real is locked, bonus outstanding
+        // is 3.8 in balances, and the surplus is untouched by virtual money.
+        expect(report.openPotsNano).toBe('0');
+        expect(report.bonusBalancesNano).toBe('3800000000');
+        expect(report.playerBalancesNano).toBe('500000000');
+        expect(report.surplusNano).toBe('500000000');
     });
 });

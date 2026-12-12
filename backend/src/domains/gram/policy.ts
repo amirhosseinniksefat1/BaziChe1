@@ -17,6 +17,25 @@
  *  - `house` - the float: deposits owed to players and withdrawals on their
  *    way out. Deliberately separate from `house:rake`, so "what did we earn"
  *    is never entangled with "what do we owe".
+ *  - `bonus:<uuid>` - a player's VIRTUAL bonus balance: welcome bonus and
+ *    admin bonus grants. Playable at Gram tables, never withdrawable itself.
+ *    Its counterpart is `house:bonus`, which goes negative by exactly the
+ *    bonus outstanding; no chain money backs it and the owner's surplus must
+ *    never count it as owed.
+ *
+ * THE BONUS RULES, because virtual money beside real money is where books go
+ * wrong. A stake debits bonus first, then real, and the bet's ledger rows
+ * record how much of each seat's stake was which. At settlement the payout
+ * (and the rake) split in the same bonus:real ratio as the whole pot: what
+ * was won from bonus stakes comes back as bonus, what was won from real
+ * stakes lands in the withdrawable balance. Two bonus-only accounts can
+ * therefore never mint withdrawable Gram between them - collusion just moves
+ * virtual money and burns rake - while a bonus player who beats real stakes
+ * wins real Gram, which is the hook working as intended. A draw or void
+ * refunds each seat exactly the mix it staked. On top of that, an account
+ * that has held bonus may not withdraw at all until it has made at least
+ * one posted real deposit (see withdrawals.ts): winnings wait until the
+ * player has charged the account once.
  */
 
 export const NANO_PER_GRAM = 1_000_000_000n;
@@ -25,7 +44,12 @@ export const HOUSE_ACCOUNT = 'house';
 
 export const RAKE_ACCOUNT = 'house:rake';
 
+/** The virtual counterpart of every bonus balance; negative by the bonus outstanding. */
+export const BONUS_HOUSE_ACCOUNT = 'house:bonus';
+
 export const userAccount = (userId: string): string => `user:${ userId }`;
+
+export const bonusAccount = (userId: string): string => `bonus:${ userId }`;
 
 export const potAccount = (betId: string): string => `pot:${ betId }`;
 
@@ -36,6 +60,12 @@ export const DEFAULT_STAKE_TIERS_GRAM = '0.1,0.5,1,2,5';
 export const DEFAULT_RAKE_BPS = 1000;
 
 export const MAX_RAKE_BPS = 2000;
+
+/** The welcome bonus every account gets once, while configuration says nothing. */
+export const DEFAULT_WELCOME_BONUS_GRAM = '2';
+
+/** The most one admin grant may give, nanoGram: a sanity bound on a fat finger, not a policy. */
+export const MAX_GRANT_NANO = 1_000_000_000_000n;
 
 /**
  * A Gram decimal as nanoGram, or null when it is not one. At most nine decimal
@@ -116,4 +146,64 @@ export function settlementOf(amountNano: bigint, seats: number, feeBps: number, 
     const shareNano = winners > 0 ? (potNano - feeNano) / BigInt(winners) : 0n;
     const remainderNano = potNano - feeNano - shareNano * BigInt(winners);
     return { potNano, feeNano, shareNano, remainderNano, rakeNano: feeNano + remainderNano };
+}
+
+export interface PayoutSplit extends Settlement
+{
+    /** How much of the pot was bonus stakes, nanoGram. */
+    potBonusNano: bigint;
+    /** Each winning seat's bonus part of its share, in winner order; the rest of the share is real. */
+    bonusSharesNano: bigint[];
+    /** The bonus part of the rake: it extinguishes virtual money into `house:bonus`. */
+    rakeBonusNano: bigint;
+    /** The real part of the rake: the only part that is income, into `house:rake`. */
+    rakeRealNano: bigint;
+}
+
+/**
+ * How a pot divides when some of its stakes were bonus: the payout and the
+ * rake each split in the pot's own bonus:real ratio, so bonus money and real
+ * money are conserved separately - bonus payouts plus bonus rake equal the
+ * bonus stakes exactly, and likewise for real. That conservation is the
+ * anti-collusion property: a pot of pure bonus pays pure bonus, and real
+ * Gram only ever comes out in proportion to real Gram that went in.
+ *
+ * Rounding: the bonus rake floors, the bonus payout total is whatever bonus
+ * is left (capped at the payout total, which only binds in nano-sized pots),
+ * and the per-winner bonus parts floor with the odd nanos dealt one each to
+ * the earliest winners. Every part stays within its share.
+ */
+export function payoutSplitOf(
+    amountNano: bigint,
+    seats: number,
+    feeBps: number,
+    winners: number,
+    potBonusNano: bigint
+): PayoutSplit
+{
+    const settled = settlementOf(amountNano, seats, feeBps, winners);
+    const potBonus = potBonusNano < 0n ? 0n : potBonusNano > settled.potNano ? settled.potNano : potBonusNano;
+    const payoutTotal = settled.shareNano * BigInt(winners);
+    let rakeBonusNano = settled.potNano === 0n ? 0n : (settled.rakeNano * potBonus) / settled.potNano;
+    let bonusPayoutTotal = potBonus - rakeBonusNano;
+    if (bonusPayoutTotal > payoutTotal)
+    {
+        bonusPayoutTotal = payoutTotal;
+        rakeBonusNano = potBonus - bonusPayoutTotal;
+    }
+    const base = winners > 0 ? bonusPayoutTotal / BigInt(winners) : 0n;
+    let odd = winners > 0 ? bonusPayoutTotal - base * BigInt(winners) : 0n;
+    const bonusSharesNano = Array.from({ length: winners }, () =>
+    {
+        const extra = odd > 0n && base < settled.shareNano ? 1n : 0n;
+        odd -= extra;
+        return base + extra;
+    });
+    return {
+        ...settled,
+        potBonusNano: potBonus,
+        bonusSharesNano,
+        rakeBonusNano,
+        rakeRealNano: settled.rakeNano - rakeBonusNano
+    };
 }

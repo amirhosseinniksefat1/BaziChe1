@@ -5,6 +5,7 @@ import type { DataSource } from 'typeorm';
 
 import { rowsOf } from '../../lib/rows.ts';
 import { tonApiTransferReader, type HouseTransferReader } from './deposits.ts';
+import { BONUS_HOUSE_ACCOUNT, bonusAccount, userAccount } from './policy.ts';
 import {
     tonAddressFriendly,
     tonAddressRaw,
@@ -55,6 +56,12 @@ export interface GramConfig
     stakeTiersNano?: readonly string[];
     /** The rake off a settled pot, basis points; the betting service owns the number. */
     rakeBps?: number;
+    /**
+     * The one-time welcome bonus, nanoGram, granted on the first state read
+     * after it is configured - new accounts and existing ones alike, once
+     * ever per network. Zero turns it off; bonus already granted stays.
+     */
+    welcomeBonusNano?: bigint;
     note?: (event: string, fields: Record<string, unknown>, level?: 'info' | 'warn') => void;
 }
 
@@ -70,6 +77,8 @@ export interface GramStateView
     network: TonNetwork;
     wallet?: GramWalletView;
     balanceNano: string;
+    /** Virtual bonus balance, nanoGram: playable at Gram tables, never withdrawable. */
+    bonusNano: string;
     /** Deposits seen but not yet posted, nanoGram. */
     pendingNano: string;
     houseWallet?: string;
@@ -173,10 +182,54 @@ export function createGramService(
         walletVersion: row.wallet_version
     });
 
+    const welcomeBonusNano = config.welcomeBonusNano ?? 0n;
+
+    /**
+     * The welcome bonus, once ever per account per network: a posted pair
+     * `house:bonus -> bonus:<user>` under a unique idempotency key, so the
+     * grant on first state read - a brand-new account, or an existing one
+     * the day the bonus is switched on - can be attempted on every read and
+     * lands exactly once. Minors and suspended accounts are skipped (the
+     * insert's `where exists` is the guard, so a race with a suspension
+     * cannot slip one in); if they later qualify, the next read grants it.
+     * Virtual money: no chain transfer, nothing for the house wallet to hold.
+     */
+    const grantWelcomeBonus = async (userId: string): Promise<void> =>
+    {
+        if (welcomeBonusNano <= 0n)
+        {
+            return;
+        }
+        const key = `welcome-bonus:${ config.network }:${ userId }`;
+        const inserted = await db.query(
+            `insert into gram_ledger
+                (pair_id, network, account_key, user_id, kind, status, delta_nano, idempotency_key, reference, posted_at)
+             select $1, $2, $3, $4, 'bonus', 'posted', $5, $6, 'welcome-bonus', now()
+              where exists (select 1 from users u where u.id = $4 and not u.is_minor and not u.is_suspended)
+             union all
+             select $1, $2, $7, null, 'bonus', 'posted', $8, $9, 'welcome-bonus', now()
+              where exists (select 1 from users u where u.id = $4 and not u.is_minor and not u.is_suspended)
+             on conflict (idempotency_key) do nothing
+             returning id`,
+            [
+                randomUUID(), config.network, bonusAccount(userId), userId,
+                welcomeBonusNano.toString(), key,
+                BONUS_HOUSE_ACCOUNT, (-welcomeBonusNano).toString(), `${ key }:house`
+            ]
+        );
+        if (rowsOf(inserted).length > 0)
+        {
+            config.note?.('gram welcome bonus granted', {
+                network: config.network, amountNano: welcomeBonusNano.toString()
+            });
+        }
+    };
+
     return {
-        /** The linked wallet and the posted balance, for the wallet page. */
+        /** The linked wallet and the posted balances, for the wallet page. Grants the welcome bonus on first read. */
         async state(userId: string): Promise<GramStateView>
         {
+            await grantWelcomeBonus(userId);
             const wallets = await db.query(
                 `select user_id, address, wallet_version from gram_wallets
                  where user_id = $1 and network = $2
@@ -185,11 +238,12 @@ export function createGramService(
             );
             const balances = await db.query(
                 `select
-                    coalesce(sum(delta_nano) filter (where status = 'posted'), 0)::text as balance,
-                    coalesce(sum(delta_nano) filter (where status = 'pending'), 0)::text as pending
+                    coalesce(sum(delta_nano) filter (where account_key = $2 and status = 'posted'), 0)::text as balance,
+                    coalesce(sum(delta_nano) filter (where account_key = $3 and status = 'posted'), 0)::text as bonus,
+                    coalesce(sum(delta_nano) filter (where account_key = $2 and status = 'pending'), 0)::text as pending
                  from gram_ledger
-                 where network = $1 and account_key = $2 and status in ('posted', 'pending')`,
-                [config.network, `user:${ userId }`]
+                 where network = $1 and account_key in ($2, $3) and status in ('posted', 'pending')`,
+                [config.network, userAccount(userId), bonusAccount(userId)]
             );
             const wallet = rowsOf<WalletRow>(wallets)[0];
 
@@ -197,6 +251,7 @@ export function createGramService(
                 network: config.network,
                 ...(wallet === undefined ? {} : { wallet: view(wallet) }),
                 balanceNano: rowsOf<{ balance: string }>(balances)[0]?.balance ?? '0',
+                bonusNano: rowsOf<{ bonus: string }>(balances)[0]?.bonus ?? '0',
                 pendingNano: rowsOf<{ pending: string }>(balances)[0]?.pending ?? '0',
                 ...(houseRaw === null ? {} : { houseWallet: tonAddressFriendly(houseRaw, config.network) }),
                 bettingAvailable: houseRaw !== null,

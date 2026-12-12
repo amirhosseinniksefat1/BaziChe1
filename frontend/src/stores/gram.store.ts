@@ -14,8 +14,12 @@ export interface GramApi
     tiers: Getter<string[]>;
     /** The house's cut of a settled pot, basis points. */
     rakeBps: Getter<number>;
-    /** Posted in-game balance, nanoGram. */
+    /** Posted in-game balance, nanoGram. The withdrawable money. */
     balanceNano: Getter<string>;
+    /** Virtual bonus balance, nanoGram: playable, never withdrawable itself. */
+    bonusNano: Getter<string>;
+    /** What a stake can be paid from: balance plus bonus, nanoGram. */
+    playableNano: Getter<string>;
     linked: Getter<boolean>;
     loading: Getter<boolean>;
     failed: Getter<boolean>;
@@ -84,12 +88,14 @@ export const useGram = createStore((): GramApi =>
         tiers: () => held()?.stakeTiersNano ?? [],
         rakeBps: () => held()?.rakeBps ?? 0,
         balanceNano: () => held()?.balanceNano ?? '0',
+        bonusNano: () => held()?.bonusNano ?? '0',
+        playableNano: () => (BigInt(held()?.balanceNano ?? '0') + BigInt(held()?.bonusNano ?? '0')).toString(),
         linked: () => held()?.wallet !== undefined,
         loading: () => state.loading(),
         failed: () => state.error() !== null,
         error: state.error,
-        covers: (stakeNano) => coversGram(held()?.balanceNano, stakeNano),
-        potTerms: () => held() === null ? {} : { balanceNano: held()!.balanceNano, rakeBps: held()!.rakeBps },
+        covers: (stakeNano) => coversGram((BigInt(held()?.balanceNano ?? '0') + BigInt(held()?.bonusNano ?? '0')).toString(), stakeNano),
+        potTerms: () => held() === null ? {} : { balanceNano: (BigInt(held()!.balanceNano) + BigInt(held()!.bonusNano)).toString(), rakeBps: held()!.rakeBps },
 
         async refresh()
         {

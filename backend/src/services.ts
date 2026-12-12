@@ -53,8 +53,9 @@ import { createIdentityService } from './domains/identity/service.ts';
 import { createGramService } from './domains/gram/service.ts';
 import { createGramBetting } from './domains/gram/betting.ts';
 import { createGramWithdrawals } from './domains/gram/withdrawals.ts';
+import { createGramGrants } from './domains/gram/bonus.ts';
 import { houseWalletSender, type HouseWalletVersion } from './domains/gram/house-wallet.ts';
-import { DEFAULT_RAKE_BPS, DEFAULT_STAKE_TIERS_GRAM, gramToNano as gramDecimalToNano, stakeTiersOf } from './domains/gram/policy.ts';
+import { DEFAULT_RAKE_BPS, DEFAULT_STAKE_TIERS_GRAM, DEFAULT_WELCOME_BONUS_GRAM, gramToNano as gramDecimalToNano, stakeTiersOf } from './domains/gram/policy.ts';
 import { tonAddressFriendly, tonAddressRaw } from './domains/gram/ton-proof.ts';
 import { createInviteService, noInvite } from './domains/invite/service.ts';
 import { isAdminAddress } from './domains/identity/admin.ts';
@@ -297,7 +298,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
     /** A code with the link that carries it, on the origin the browser is served from. */
     const linked = <T extends { code: string }>(view: T) => ({ ...view, link: `${ config.origin }/join/${ view.code }` });
 
-    const table = createTableService(db, social);
+    const table = createTableService(db, social, { gramRatingBand: config.gramRatingBand === '' ? 200 : Number(config.gramRatingBand) });
     const catalogue = createCatalogueService(db);
     const notify = createNotifyService(db, social);
     const rewardWallet = rewardChain ?? createRewardWallet({ rpcUrl: config.rpcUrl, chainId: config.chainId, rewardsKey: config.rewardsKey });
@@ -946,7 +947,8 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
                 ready: chair.ready,
                 host: chair.host,
                 ...(chair.who === null ? {} : { who: chair.who }),
-                ...(chair.invited === null ? {} : { invited: chair.invited })
+                ...(chair.invited === null ? {} : { invited: chair.invited }),
+                ...(chair.rating === null ? {} : { rating: chair.rating })
             })),
             taken: row.taken,
             createdAt: row.created_at.toISOString()
@@ -2437,6 +2439,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         confirmSeconds: secondsOr(config.tonDepositConfirmSeconds ?? '', 30),
         stakeTiersNano: gramTiers.map((tier) => tier.toString()),
         rakeBps: gramRakeBps,
+        welcomeBonusNano: gramNanoOr(config.gramWelcomeBonus, DEFAULT_WELCOME_BONUS_GRAM),
         note
     });
 
@@ -2453,6 +2456,8 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         network: gramNetwork,
         minNano: gramNanoOr(config.gramWithdrawMin, '0.1'),
         feeNano: gramNanoOr(config.gramWithdrawFee, '0.01'),
+        depositGateNano: gramNanoOr(config.gramWithdrawDepositMin || config.gramWithdrawDepositGate, '1'),
+        wagerMultiplierBps: Math.round(Number(config.gramBonusWagerMultiplier === '' ? '3' : config.gramBonusWagerMultiplier) * 10_000),
         sender: () => houseWalletSender({
             mnemonic: config.tonHouseWalletMnemonic ?? '',
             version: (config.tonHouseWalletVersion || 'v5r1') as HouseWalletVersion,
@@ -2463,6 +2468,8 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         }),
         note
     });
+
+    const gramGrants = createGramGrants(db, { network: gramNetwork, note });
 
     const identity = createIdentityService(db, {
         origin: config.origin,
@@ -3459,6 +3466,16 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
                     ...report,
                     ...(rakeWallet === null ? {} : { rakeWallet: tonAddressFriendly(rakeWallet, gramNetwork) })
                 };
+            },
+
+            async gramGrant(me, input)
+            {
+                // Money ability: an admin (or the owner) giving free Gram.
+                // Bonus by default in the panel; real is a claim on the house
+                // wallet, so it is labelled as such there and audited here.
+                const actor = await ableTo(me, 'money');
+
+                return actor === null ? null : await gramGrants.grant(actor, input);
             },
 
             async setStakeRate(me, input)

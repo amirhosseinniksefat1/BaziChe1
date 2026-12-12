@@ -127,6 +127,8 @@ import type {
     GramWithdrawal,
     GramHistory,
     AdminGramRake,
+    AdminGramGrant,
+    AdminGramGrantInput,
     StakeCurrency
 } from './schemas.ts';
 import type { Infer } from '@azerothjs/schema';
@@ -1063,6 +1065,9 @@ export interface AdminPort
 
     /** The owner's Gram rake total and newest entries; null to anybody who is not the owner. */
     gramRake(me: string): Promise<AdminGramRake | null>;
+
+    /** Free Gram given to a player by an admin; null to anybody without the money ability. */
+    gramGrant(me: string, input: AdminGramGrantInput): Promise<AdminGramGrant | null>;
 
     putNotice(me: string, input: Infer<typeof adminNoticeInput>): Promise<AdminNotice | null>;
 

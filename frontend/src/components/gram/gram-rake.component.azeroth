@@ -90,6 +90,12 @@ export default component GramRake(props: { class?: string })
                     <dt class="text-ui-sm text-muted">{ locale.t('gram.moneyPlayers') }</dt>
                     <dd class="text-ui-md font-semibold text-text"><span class="tally">{ gramOf(held?.playerBalancesNano ?? '0') }</span> GRAM</dd>
                 </div>
+                <Show when={ (nanoOf(held?.bonusBalancesNano) ?? 0n) !== 0n }>
+                    <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                        <dt class="text-ui-sm text-muted">{ locale.t('gram.moneyBonus') }</dt>
+                        <dd class="text-ui-md font-semibold text-text"><span class="tally">{ gramOf(held?.bonusBalancesNano ?? '0') }</span> GRAM</dd>
+                    </div>
+                </Show>
                 <For each={ committed } key={ (row) => row.key } let={ row }>
                     <div class="flex items-baseline justify-between gap-3 px-4 py-3">
                         <dt class="text-ui-sm text-muted">{ locale.t(row.key) }</dt>

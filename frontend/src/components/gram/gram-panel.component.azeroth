@@ -219,6 +219,10 @@ export default component GramPanel(props: { class?: string })
 
     derived balance = gramOf(held?.balanceNano ?? '0');
 
+    derived bonus = gramOf(held?.bonusNano ?? '0');
+
+    derived hasBonus = BigInt(held?.bonusNano ?? '0') > 0n;
+
     derived short = shortGramAddress(wallet?.address);
 
     derived pending = gramOf(held?.pendingNano ?? '0');
@@ -233,6 +237,8 @@ export default component GramPanel(props: { class?: string })
     derived withdrawReceive = withdrawNano === null ? null : withdrawNano - withdrawFee;
 
     derived withdrawReady = withdrawInfo?.available === true
+        && withdrawInfo.depositRequired !== true
+        && BigInt(withdrawInfo.wageringRemainingNano ?? '0') === 0n
         && withdrawInfo.destination !== undefined
         && withdrawNano !== null
         && withdrawReceive !== null
@@ -408,7 +414,9 @@ export default component GramPanel(props: { class?: string })
 
         if (!withdrawReady)
         {
-            const said = withdrawNano === null
+            const said = withdrawInfo.depositRequired === true
+                ? 'tables.refused.gram-deposit-first'
+                : withdrawNano === null
                 ? 'gram.withdrawBadAmount'
                 : (withdrawNano < BigInt(withdrawInfo.minNano)
                     ? 'tables.refused.gram-withdraw-min'
@@ -484,7 +492,7 @@ export default component GramPanel(props: { class?: string })
         ...(history?.entries ?? []).map((entry) => ({
             key: `entry-${ entry.reference }-${ entry.createdAt }-${ entry.deltaNano }`,
             at: entry.createdAt,
-            label: kindLabel(entry.kind),
+            label: entry.bonus ? `${ kindLabel(entry.kind) } · ${ locale.t('gram.bonusTag') }` : kindLabel(entry.kind),
             detail: entry.status === 'posted' ? '' : statusLabel(entry.status),
             amount: signed(entry.deltaNano)
         })),
@@ -615,6 +623,12 @@ export default component GramPanel(props: { class?: string })
                     <dt class="text-ui-sm text-muted">{ locale.t('gram.balance') }</dt>
                     <dd class="text-ui-2xl font-bold text-text"><span class="tally">{ balance }</span> GRAM</dd>
                 </div>
+                <Show when={ hasBonus }>
+                    <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                        <dt class="text-ui-sm text-muted">{ locale.t('gram.bonusBalance') }</dt>
+                        <dd class="text-ui-md font-semibold text-text"><span class="tally">{ bonus }</span> GRAM</dd>
+                    </div>
+                </Show>
                 <Show when={ wallet !== null }>
                     <div class="flex items-baseline justify-between gap-3 px-4 py-3">
                         <dt class="text-ui-sm text-muted">{ locale.t('wallet.address') }</dt>
@@ -628,6 +642,10 @@ export default component GramPanel(props: { class?: string })
                     </div>
                 </Show>
             </dl>
+
+            <Show when={ hasBonus }>
+                <p class="text-ui-sm text-muted">{ locale.t('gram.bonusLead') }</p>
+            </Show>
 
             <Show when={ held?.network === 'testnet' }>
                 <p class="text-ui-sm text-muted">{ locale.t('gram.testnet') }</p>
@@ -691,6 +709,20 @@ export default component GramPanel(props: { class?: string })
                 <div class="flex flex-col gap-3 rounded-panel border border-line bg-field p-4">
                     <h3 class="text-ui-md font-semibold text-text">{ locale.t('gram.withdraw') }</h3>
                     <p class="text-ui-sm text-muted">{ locale.t('gram.withdrawLead') }</p>
+                    <Show when={ BigInt(withdrawInfo?.wageringRequiredNano ?? '0') > 0n }>
+                        <p class="text-ui-sm font-semibold text-gold" role="alert">
+                            { locale.t(BigInt(withdrawInfo?.wageringRemainingNano ?? '0') > 0n ? 'gram.wagering' : 'gram.wageringDone', {
+                                wagered: gramOf(withdrawInfo?.wageredNano ?? '0'),
+                                required: gramOf(withdrawInfo?.wageringRequiredNano ?? '0'),
+                                min: gramOf(withdrawInfo?.depositGateNano ?? '0')
+                            }) }
+                        </p>
+                    </Show>
+                    <Show when={ withdrawInfo?.depositRequired === true }>
+                        <p class="text-ui-sm font-semibold text-gold" role="alert">
+                            { locale.t('gram.depositGate', { min: gramOf(withdrawInfo?.depositGateNano ?? '0') }) }
+                        </p>
+                    </Show>
                     <Show when={ withdrawInfo !== null && withdrawInfo.available === false }>
                         <p class="text-ui-sm font-semibold text-gold">{ locale.t('gram.withdrawUnavailable') }</p>
                     </Show>

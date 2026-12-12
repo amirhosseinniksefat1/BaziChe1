@@ -1,3 +1,4 @@
+import { gramOf } from './gram.ts';
 import { ApiError } from '../api.ts';
 import { isStaffRefusal } from '../../../backend/src/domains/admin/refusals.ts';
 import { STAFF_ROLES, type ReportStatus, type StaffRole } from '../../../backend/src/domains/admin/roles.ts';
@@ -286,6 +287,14 @@ const said = (row: LogRow, locale: LocaleApi) =>
         return row.details.to === undefined
             ? locale.t('admin.log.line.rateOff', slots)
             : locale.t('admin.log.line.rate', { ...slots, amount: nuraIn(row.details.to, locale) });
+    }
+
+    if (row.kind === 'gram-grant')
+    {
+        return locale.t(row.details.grantKind === 'real' ? 'admin.log.line.gramGrantReal' : 'admin.log.line.gramGrantBonus', {
+            ...slots,
+            amount: gramOf(row.details.amountNano ?? '0')
+        });
     }
 
     if (row.kind === 'tournament')

@@ -152,6 +152,27 @@ const fakeDb = () =>
             const row = withdrawals.find((one) => one.id === String(params[0]));
             return row === undefined ? [] : [{ ...row }];
         }
+        if (sql.includes('bonus_held'))
+        {
+            const me = String(params[1]).replace('user:', '');
+            return [{
+                bonus_held: ledger.some((row) => row.accountKey === `bonus:${ me }`
+                    && row.kind === 'bonus' && row.status === 'posted' && row.delta > 0n),
+                deposited: ledger
+                    .filter((row) => row.accountKey === `user:${ me }`
+                        && row.kind === 'deposit' && row.status === 'posted' && row.delta > 0n)
+                    .reduce((total, row) => total + row.delta, 0n) >= BigInt(String(params[3]))
+            }];
+        }
+        if (sql.includes('as granted'))
+        {
+            const rows = ledger.filter((row) => row.accountKey === String(params[1]) && row.status === 'posted');
+            const sum = (kind: string, sign: 1n | -1n) => rows
+                .filter((row) => row.kind === kind && (sign > 0n ? row.delta > 0n : row.delta < 0n))
+                .reduce((total, row) => total + (sign > 0n ? row.delta : -row.delta), 0n)
+                .toString();
+            return [{ granted: sum('bonus', 1n), staked: sum('bet', -1n), refunded: sum('refund', 1n) }];
+        }
         if (sql.includes('from gram_ledger') && sql.includes('sum(delta_nano)'))
         {
             return [{ balance: balance(String(params[1]).replace('user:', '')).toString() }];
@@ -159,10 +180,11 @@ const fakeDb = () =>
         if (sql.includes('from gram_ledger'))
         {
             return ledger
-                .filter((row) => row.accountKey === String(params[1])
+                .filter((row) => (row.accountKey === String(params[1]) || row.accountKey === String(params[2]))
                     && (!sql.includes("kind <> 'withdrawal'") || row.kind !== 'withdrawal'))
                 .map((row) => ({
                     kind: row.kind,
+                    bonus: row.accountKey === String(params[2]),
                     delta_nano: row.delta.toString(),
                     status: row.status,
                     reference: row.reference,
@@ -206,6 +228,13 @@ const fakeDb = () =>
                     delta: nano, key: 'seed', reference: 'seed', createdAt: new Date()
                 });
             }
+        },
+        seedRow(accountKey: string, kind: string, delta: bigint, status = 'posted')
+        {
+            ledger.push({
+                accountKey, kind, status, delta,
+                key: `seed-row:${ ledger.length }`, reference: 'seed', createdAt: new Date()
+            });
         }
     };
 };
@@ -432,5 +461,104 @@ describe('the house wallet sender', () =>
         expect(await houseWalletSender({ ...base, houseWallet: HOUSE })).toBeNull();
         expect(await houseWalletSender({ ...base, mnemonic: '', houseWallet: wallet.address.toRawString() })).toBeNull();
         expect(await houseWalletSender({ ...base, mnemonic: 'not a mnemonic at all', houseWallet: HOUSE })).toBeNull();
+    });
+});
+
+describe('gram bonus withdrawal gate', () =>
+{
+    it('refuses withdrawal of bonus winnings until a real deposit lands, then allows it', async () =>
+    {
+        const { sender } = mockSender();
+        const { fake, withdrawals } = setup(sender);
+        fake.seed(0n);
+        // Welcome bonus granted, then real winnings from beating real stakes.
+        fake.seedRow(`bonus:${ ME }`, 'bonus', 2_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'bet', -6_000_000_000n);
+        fake.seedRow(`user:${ ME }`, 'payout', 500_000_000n);
+
+        const info = await withdrawals.withdrawInfo(ME);
+        expect(info.depositRequired).toBe(true);
+        expect(info.depositGateNano).toBe('1000000000');
+        expect(info.wageringRemainingNano).toBe('0');
+        expect(await codeOf(withdrawals.withdraw(ME, { amountNano: '500000000', requestId: REQUEST })))
+            .toBe('gram-deposit-first');
+        expect(fake.withdrawals).toHaveLength(0);
+        expect(fake.balance(ME)).toBe(500_000_000n);
+
+        // A pending deposit does not lift the gate, nor does 0.6 GRAM alone:
+        // posted real deposits must total 1 GRAM.
+        fake.seedRow(`user:${ ME }`, 'deposit', 1_000_000_000n, 'pending');
+        expect((await withdrawals.withdrawInfo(ME)).depositRequired).toBe(true);
+        fake.seedRow(`user:${ ME }`, 'deposit', 600_000_000n);
+        expect((await withdrawals.withdrawInfo(ME)).depositRequired).toBe(true);
+        fake.seedRow(`user:${ ME }`, 'deposit', 400_000_000n);
+        expect((await withdrawals.withdrawInfo(ME)).depositRequired).toBe(false);
+
+        const done = await withdrawals.withdraw(ME, { amountNano: '500000000', requestId: REQUEST });
+        expect(done.state).toBe('sent');
+        expect(fake.balance(ME)).toBe(1_000_000_000n);
+    });
+
+    it('never lets a withdrawal touch the bonus balance itself', async () =>
+    {
+        const { sender } = mockSender();
+        const { fake, withdrawals } = setup(sender);
+        fake.seed(1_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'bonus', 2_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'bet', -6_000_000_000n);
+        // Deposit already made and wagering complete; balance is 1 real + 2 bonus.
+        expect(await codeOf(withdrawals.withdraw(ME, { amountNano: '2000000000', requestId: REQUEST })))
+            .toBe('gram-funds');
+        const done = await withdrawals.withdraw(ME, { amountNano: '1000000000', requestId: REQUEST });
+        expect(done.state).toBe('sent');
+        expect(fake.balance(ME)).toBe(0n);
+    });
+
+    it('blocks withdrawal until bonus stakes wagered reach 3x bonus granted', async () =>
+    {
+        const { sender } = mockSender();
+        const { fake, withdrawals } = setup(sender);
+        fake.seed(1_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'bonus', 2_000_000_000n);
+        fake.seedRow(`user:${ ME }`, 'payout', 500_000_000n);
+        // Wagered 2 GRAM of bonus stakes, but 0.5 came back as a draw refund:
+        // only 1.5 counts toward the 6 required.
+        fake.seedRow(`bonus:${ ME }`, 'bet', -2_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'refund', 500_000_000n);
+
+        const info = await withdrawals.withdrawInfo(ME);
+        expect(info.depositRequired).toBe(false);
+        expect(info.wageredNano).toBe('1500000000');
+        expect(info.wageringRequiredNano).toBe('6000000000');
+        expect(info.wageringRemainingNano).toBe('4500000000');
+        expect(await codeOf(withdrawals.withdraw(ME, { amountNano: '500000000', requestId: REQUEST })))
+            .toBe('gram-wagering');
+        expect(fake.withdrawals).toHaveLength(0);
+
+        // An admin bonus grant raises the requirement by 3x the grant.
+        fake.seedRow(`bonus:${ ME }`, 'bonus', 1_000_000_000n);
+        expect((await withdrawals.withdrawInfo(ME)).wageringRequiredNano).toBe('9000000000');
+
+        fake.seedRow(`bonus:${ ME }`, 'bet', -7_500_000_000n);
+        const doneInfo = await withdrawals.withdrawInfo(ME);
+        expect(doneInfo.wageredNano).toBe('9000000000');
+        expect(doneInfo.wageringRemainingNano).toBe('0');
+        const done = await withdrawals.withdraw(ME, { amountNano: '500000000', requestId: REQUEST });
+        expect(done.state).toBe('sent');
+    });
+
+    it('shows the bonus grant in history, tagged as bonus', async () =>
+    {
+        const { sender } = mockSender();
+        const { fake, withdrawals } = setup(sender);
+        fake.seed(500_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'bonus', 2_000_000_000n);
+        const history = await withdrawals.history(ME);
+        expect(history.entries).toContainEqual(expect.objectContaining({
+            kind: 'bonus', bonus: true, deltaNano: '2000000000'
+        }));
+        expect(history.entries).toContainEqual(expect.objectContaining({
+            kind: 'deposit', bonus: false, deltaNano: '500000000'
+        }));
     });
 });

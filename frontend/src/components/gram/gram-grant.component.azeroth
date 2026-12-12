@@ -1,0 +1,214 @@
+import { ApiError, client } from '../../api.ts';
+import { attempt } from '../../lib/attempt.ts';
+import { gramOf, parseGram } from '../../lib/gram.ts';
+import { whyStaffRefused } from '../../lib/staff-words.ts';
+import type { MessageKey } from '../../locales/en.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+import { useOverlay } from '../../stores/overlay.store.ts';
+import ReasonSheet from '../admin/reason-sheet.component.azeroth';
+import Button from '../ui/button.component.azeroth';
+import Field from '../ui/field.component.azeroth';
+import Input from '../ui/input.component.azeroth';
+import Panel from '../ui/panel.component.azeroth';
+import Segmented from '../ui/segmented.component.azeroth';
+
+/**
+ * Giving a player free Gram, from Admin -> Money.
+ *
+ * Bonus is the default and the safe one: virtual Gram the player can stake
+ * at Gram tables and never withdraw itself. Real is withdrawable balance
+ * the house wallet backs, and the panel says so before the confirm sheet.
+ * The person is picked from the same people search the admin surface uses
+ * everywhere; the grant itself is idempotent by a request id kept across a
+ * retry, and lands in the staff log with the reason the sheet asks for.
+ */
+export default component GramGrant()
+{
+    const locale = useLocale();
+    const overlay = useOverlay();
+
+    state query = '';
+
+    state results = [] as { handle: string; displayName: string }[];
+
+    state chosen = null as { handle: string; displayName: string } | null;
+
+    state amount = '2';
+
+    state kind = 'bonus' as 'bonus' | 'real';
+
+    state told = null as string | null;
+
+    state giving = false;
+
+    /** The uuid of the grant being asked for, kept across a retry of the same ask. */
+    state request: string | null = null;
+
+    let searchAt = 0;
+
+    derived nano = parseGram(amount);
+
+    derived kinds = [
+        { id: 'bonus', label: locale.t('gram.grantKindBonus') },
+        { id: 'real', label: locale.t('gram.grantKindReal') }
+    ];
+
+    const search = (value: string) =>
+    {
+        query = value;
+        chosen = null;
+        told = null;
+        const at = ++searchAt;
+        if (value.trim().length < 2)
+        {
+            results = [];
+            return;
+        }
+        void client.admin.people({ query: { q: value.trim() } }).then((page) =>
+        {
+            if (at === searchAt)
+            {
+                results = page.rows.slice(0, 8).map((row) => ({ handle: row.handle, displayName: row.displayName }));
+            }
+        }, () =>
+        {
+            if (at === searchAt)
+            {
+                results = [];
+            }
+        });
+    };
+
+    const why = (error: unknown): MessageKey =>
+        error instanceof ApiError && error.code.startsWith('gram-')
+            ? `tables.refused.${ error.code }` as MessageKey
+            : whyStaffRefused(error);
+
+    const give = async () =>
+    {
+        if (giving)
+        {
+            return;
+        }
+        if (chosen === null)
+        {
+            told = locale.t('gram.grantPick');
+            return;
+        }
+        if (nano === null)
+        {
+            told = locale.t('gram.grantBadAmount');
+            return;
+        }
+        const person = chosen;
+        const asked = locale.t(kind === 'bonus' ? 'gram.grantAskBonus' : 'gram.grantAskReal', {
+            amount: gramOf(nano),
+            handle: person.handle
+        });
+        const reason = await overlay.open(
+            ReasonSheet,
+            { title: asked, confirm: locale.t('gram.grantNow'), destructive: kind === 'real' },
+            { label: locale.t('gram.grantTitle') }
+        ).closed;
+        if (typeof reason !== 'string')
+        {
+            return;
+        }
+        giving = true;
+        request ??= typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `${ Date.now() }-${ Math.random().toString(16).slice(2) }`.padEnd(36, '0').slice(0, 36);
+        const done = await attempt(
+            client.admin.gramGrant({
+                input: { handle: person.handle, amountNano: nano.toString(), kind, requestId: request, reason }
+            }),
+            locale.t('gram.grantDone', { amount: gramOf(nano), handle: person.handle }),
+            why
+        );
+        giving = false;
+        if (done)
+        {
+            request = null;
+            chosen = null;
+            query = '';
+            results = [];
+        }
+    };
+
+    <Panel section stack="md" labelledBy="gram-grant-title" data-gram-grant>
+        <h2 id="gram-grant-title" class="text-ui-lg font-semibold text-text">{ locale.t('gram.grantTitle') }</h2>
+        <p class="text-ui-base text-muted">{ locale.t('gram.grantLead') }</p>
+
+        <Field id="gram-grant-person" label={ locale.t('gram.grantPerson') } error={ told }>
+            <Input
+                id="gram-grant-person"
+                value={ query }
+                autocomplete="off"
+                placeholder={ locale.t('gram.grantSearch') }
+                invalid={ told !== null }
+                onInput={ search }
+            />
+        </Field>
+
+        <Show when={ chosen === null && results.length > 0 }>
+            <ul class="divide-y divide-line rounded-panel border border-line bg-field">
+                <For each={ results } key={ (row) => row.handle } let={ row }>
+                    <li>
+                        <button
+                            type="button"
+                            class="flex min-h-11 w-full items-baseline justify-between gap-3 px-4 py-2 text-start hover:bg-raised"
+                            onClick={ () =>
+                            {
+                                chosen = row;
+                                query = row.handle;
+                                results = [];
+                                told = null;
+                            } }
+                        >
+                            <span class="text-ui-sm font-semibold text-text">@{ row.handle }</span>
+                            <span class="truncate text-ui-sm text-muted">{ row.displayName }</span>
+                        </button>
+                    </li>
+                </For>
+            </ul>
+        </Show>
+
+        <Show when={ chosen !== null }>
+            <p class="text-ui-sm font-semibold text-text">
+                { locale.t('gram.grantChosen', { handle: chosen?.handle ?? '', name: chosen?.displayName ?? '' }) }
+            </p>
+        </Show>
+
+        <div class="flex flex-wrap items-end gap-3">
+            <Field id="gram-grant-amount" label={ locale.t('gram.amount') }>
+                <Input
+                    id="gram-grant-amount"
+                    class="w-32"
+                    value={ amount }
+                    inputmode="decimal"
+                    autocomplete="off"
+                    onInput={ (value) =>
+                    {
+                        amount = value;
+                        request = null;
+                    } }
+                />
+            </Field>
+            <Segmented
+                items={ kinds }
+                value={ kind }
+                label={ locale.t('gram.grantKind') }
+                onChange={ (id) =>
+                {
+                    kind = id === 'real' ? 'real' : 'bonus';
+                    request = null;
+                } }
+            />
+        </div>
+        <p class="text-ui-sm text-muted">{ locale.t(kind === 'bonus' ? 'gram.grantBonusLead' : 'gram.grantRealLead') }</p>
+
+        <Button variant="primary" class="self-start" loading={ giving } onClick={ () => void give() }>
+            { locale.t('gram.grantNow') }
+        </Button>
+    </Panel>
+}

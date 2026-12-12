@@ -119,6 +119,8 @@ export type {
     GramWithdrawal,
     GramHistory,
     AdminGramRake,
+    AdminGramGrant,
+    AdminGramGrantInput,
     TableGramMoney,
     StakeCurrency,
     VoiceChatState,

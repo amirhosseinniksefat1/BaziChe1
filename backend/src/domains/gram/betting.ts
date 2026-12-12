@@ -6,7 +6,7 @@ import { rowsOf } from '../../lib/rows.ts';
 import { maskOf } from '../stake/policy.ts';
 import { lockTable, tableRefusal } from '../table/service.ts';
 import { tonApiBalanceReader, type HouseBalanceReader } from './deposits.ts';
-import { potAccount, RAKE_ACCOUNT, settlementOf, userAccount } from './policy.ts';
+import { BONUS_HOUSE_ACCOUNT, bonusAccount, payoutSplitOf, potAccount, RAKE_ACCOUNT, userAccount } from './policy.ts';
 import { tonAddressRaw, type TonNetwork } from './ton-proof.ts';
 
 /**
@@ -75,6 +75,7 @@ interface StandingRow
     is_suspended: boolean;
     linked: boolean;
     balance: string;
+    bonus: string;
 }
 
 const off = () => tableRefusal('gram-off', 'Playing for Gram is not open here.');
@@ -90,9 +91,15 @@ const standingSql = (where: string) => `
            exists (select 1 from gram_wallets w where w.user_id = u.id and w.network = $2) as linked,
            coalesce((select sum(l.delta_nano) from gram_ledger l
                       where l.network = $2 and l.account_key = 'user:' || u.id::text
-                        and l.status = 'posted'), 0)::text as balance
+                        and l.status = 'posted'), 0)::text as balance,
+           coalesce((select sum(l.delta_nano) from gram_ledger l
+                      where l.network = $2 and l.account_key = 'bonus:' || u.id::text
+                        and l.status = 'posted'), 0)::text as bonus
       from users u
      where ${ where }`;
+
+/** What a seat can stake: real balance plus virtual bonus, spent bonus-first. */
+const playableOf = (row: StandingRow): bigint => BigInt(row.balance) + BigInt(row.bonus);
 
 interface Pair
 {
@@ -100,7 +107,7 @@ interface Pair
     fromUserId: string | null;
     to: string;
     toUserId: string | null;
-    kind: 'bet' | 'payout' | 'refund' | 'fee' | 'withdrawal';
+    kind: 'bet' | 'payout' | 'refund' | 'fee' | 'withdrawal' | 'bonus' | 'adjustment';
     amountNano: bigint;
     key: string;
     reference: string;
@@ -149,10 +156,21 @@ export async function insertLedgerPairs(tx: EntityManager, network: TonNetwork, 
  * Exactly once: the conditional `open -> settled|refunded` update is the gate,
  * and a second finish - a replayed action, a void after a win - finds no open
  * row and moves nothing. Winners split pot-minus-rake; the rake and the
- * rounding remainder go to `house:rake` (see `policy.ts`); no winners refunds
+ * rounding remainder go to the house (see `policy.ts`); no winners refunds
  * every seat its full stake. A winner seat that was not dealt in is refused
  * by throwing, which rolls the finish back: a game that cannot be settled
  * correctly stays live and retryable rather than paying the wrong people.
+ *
+ * BONUS STAKES: how much of each seat's stake was virtual bonus is read back
+ * from the bet's own ledger rows (the debit side of each bet pair names the
+ * account it came from), so no seat snapshot can disagree with the money.
+ * A refund returns each seat exactly its mix. A payout splits in the pot's
+ * bonus:real ratio (`payoutSplitOf`): the bonus part of a share lands back
+ * in the winner's bonus balance, the real part in their withdrawable
+ * balance, and the rake splits the same way - only its real part is income
+ * in `house:rake`, the bonus part extinguishes into `house:bonus`. A bet
+ * locked before bonus existed has one real debit row per seat and settles
+ * exactly as it always did.
  */
 export async function settleGramIn(
     tx: EntityManager,
@@ -185,42 +203,130 @@ export async function settleGramIn(
 
     const amount = BigInt(bet.amount_nano);
     const pot = potAccount(bet.id);
+
+    // The debit side of every bet pair: which account each seat's stake came
+    // from, and how much. The pot side is the same rows seen from the pot.
+    const debits = rowsOf<{ account_key: string; user_id: string | null; delta_nano: string }>(await tx.query(
+        `select account_key, user_id, delta_nano::text as delta_nano from gram_ledger
+          where network = $1 and reference = $2 and kind = 'bet' and status = 'posted' and delta_nano < 0`,
+        [bet.network, bet.id]
+    ));
+    const staked = new Map<string, { bonus: bigint; real: bigint }>();
+    for (const row of debits)
+    {
+        if (row.user_id === null)
+        {
+            throw new Error(`Gram bet ${ bet.id } cannot settle: a stake row names no player.`);
+        }
+        const held = staked.get(row.user_id) ?? { bonus: 0n, real: 0n };
+        if (row.account_key === bonusAccount(row.user_id))
+        {
+            held.bonus += -BigInt(row.delta_nano);
+        }
+        else if (row.account_key === userAccount(row.user_id))
+        {
+            held.real += -BigInt(row.delta_nano);
+        }
+        else
+        {
+            throw new Error(`Gram bet ${ bet.id } cannot settle: a stake came from ${ row.account_key }.`);
+        }
+        staked.set(row.user_id, held);
+    }
+    const seatsOf = new Map<string, number>();
+    for (const one of seats)
+    {
+        seatsOf.set(one.user_id, (seatsOf.get(one.user_id) ?? 0) + 1);
+    }
+    for (const one of seats)
+    {
+        const held = staked.get(one.user_id);
+        if (held === undefined || held.bonus + held.real !== amount * BigInt(seatsOf.get(one.user_id) ?? 1))
+        {
+            throw new Error(`Gram bet ${ bet.id } cannot settle: seat ${ one.seat } did not stake the table amount.`);
+        }
+    }
+    const potBonus = [...staked.values()].reduce((total, held) => total + held.bonus, 0n);
+
     if (unique.length === 0)
     {
-        await insertLedgerPairs(tx, bet.network, seats.map((one) => ({
-            from: pot,
-            fromUserId: null,
-            to: userAccount(one.user_id),
-            toUserId: one.user_id,
-            kind: 'refund' as const,
-            amountNano: amount,
-            key: `refund:${ bet.id }:${ one.seat }`,
-            reference: bet.id
-        })));
+        await insertLedgerPairs(tx, bet.network, seats.flatMap((one) =>
+        {
+            const held = staked.get(one.user_id) as { bonus: bigint; real: bigint };
+            return [
+                {
+                    from: pot,
+                    fromUserId: null,
+                    to: bonusAccount(one.user_id),
+                    toUserId: one.user_id,
+                    kind: 'refund' as const,
+                    amountNano: held.bonus,
+                    key: `refund:${ bet.id }:${ one.seat }:bonus`,
+                    reference: bet.id
+                },
+                {
+                    from: pot,
+                    fromUserId: null,
+                    to: userAccount(one.user_id),
+                    toUserId: one.user_id,
+                    kind: 'refund' as const,
+                    amountNano: held.real,
+                    key: `refund:${ bet.id }:${ one.seat }:real`,
+                    reference: bet.id
+                }
+            ];
+        }));
         return { betId: bet.id, state: 'refunded' };
     }
 
-    const settled = settlementOf(amount, seats.length, bet.fee_bps, unique.length);
+    const settled = payoutSplitOf(amount, seats.length, bet.fee_bps, unique.length, potBonus);
     const bySeat = new Map(seats.map((one) => [one.seat, one.user_id]));
     await insertLedgerPairs(tx, bet.network, [
-        ...unique.map((seat) => ({
-            from: pot,
-            fromUserId: null,
-            to: userAccount(bySeat.get(seat) as string),
-            toUserId: bySeat.get(seat) as string,
-            kind: 'payout' as const,
-            amountNano: settled.shareNano,
-            key: `payout:${ bet.id }:${ seat }`,
-            reference: bet.id
-        })),
+        ...unique.flatMap((seat, at) =>
+        {
+            const winner = bySeat.get(seat) as string;
+            const bonusPart = settled.bonusSharesNano[at] ?? 0n;
+            return [
+                {
+                    from: pot,
+                    fromUserId: null,
+                    to: bonusAccount(winner),
+                    toUserId: winner,
+                    kind: 'payout' as const,
+                    amountNano: bonusPart,
+                    key: `payout:${ bet.id }:${ seat }:bonus`,
+                    reference: bet.id
+                },
+                {
+                    from: pot,
+                    fromUserId: null,
+                    to: userAccount(winner),
+                    toUserId: winner,
+                    kind: 'payout' as const,
+                    amountNano: settled.shareNano - bonusPart,
+                    key: `payout:${ bet.id }:${ seat }:real`,
+                    reference: bet.id
+                }
+            ];
+        }),
         {
             from: pot,
             fromUserId: null,
             to: RAKE_ACCOUNT,
             toUserId: null,
             kind: 'fee' as const,
-            amountNano: settled.rakeNano,
-            key: `fee:${ bet.id }`,
+            amountNano: settled.rakeRealNano,
+            key: `fee:${ bet.id }:real`,
+            reference: bet.id
+        },
+        {
+            from: pot,
+            fromUserId: null,
+            to: BONUS_HOUSE_ACCOUNT,
+            toUserId: null,
+            kind: 'fee' as const,
+            amountNano: settled.rakeBonusNano,
+            key: `fee:${ bet.id }:bonus`,
             reference: bet.id
         }
     ]);
@@ -283,7 +389,7 @@ export function createGramBetting(db: DataSource, config: GramBettingConfig, hoo
         {
             throw ineligible();
         }
-        if (BigInt(standing.balance) < amountNano)
+        if (playableOf(standing) < amountNano)
         {
             throw short();
         }
@@ -353,7 +459,7 @@ export function createGramBetting(db: DataSource, config: GramBettingConfig, hoo
             const bad = seated.filter((chair) =>
             {
                 const standing = byUser.get(chair.user_id);
-                return standing === undefined || !eligible(standing) || BigInt(standing.balance) < amount;
+                return standing === undefined || !eligible(standing) || playableOf(standing) < amount;
             });
             if (bad.length > 0)
             {
@@ -379,16 +485,37 @@ export function createGramBetting(db: DataSource, config: GramBettingConfig, hoo
                  values ($1, $2, $3, $4, $5, $6, 'open')`,
                 [betId, tableId, table.game, config.network, amount.toString(), config.rakeBps]
             );
-            await insertLedgerPairs(tx, config.network, seated.map((chair) => ({
-                from: userAccount(chair.user_id),
-                fromUserId: chair.user_id,
-                to: potAccount(betId),
-                toUserId: null,
-                kind: 'bet' as const,
-                amountNano: amount,
-                key: `bet:${ betId }:${ chair.seat }`,
-                reference: betId
-            })));
+            // Bonus first, then real: the welcome bonus is spent before the
+            // player's own Gram, and the two debit rows are the record
+            // settlement later splits the payout by. Zero parts write no row.
+            await insertLedgerPairs(tx, config.network, seated.flatMap((chair) =>
+            {
+                const standing = byUser.get(chair.user_id) as StandingRow;
+                const heldBonus = BigInt(standing.bonus);
+                const bonusPart = heldBonus <= 0n ? 0n : heldBonus < amount ? heldBonus : amount;
+                return [
+                    {
+                        from: bonusAccount(chair.user_id),
+                        fromUserId: chair.user_id,
+                        to: potAccount(betId),
+                        toUserId: null,
+                        kind: 'bet' as const,
+                        amountNano: bonusPart,
+                        key: `bet:${ betId }:${ chair.seat }:bonus`,
+                        reference: betId
+                    },
+                    {
+                        from: userAccount(chair.user_id),
+                        fromUserId: chair.user_id,
+                        to: potAccount(betId),
+                        toUserId: null,
+                        kind: 'bet' as const,
+                        amountNano: amount - bonusPart,
+                        key: `bet:${ betId }:${ chair.seat }:real`,
+                        reference: betId
+                    }
+                ];
+            }));
 
             const matchId = await hooks.deal(tx, tableId);
             if (matchId === null)
@@ -466,6 +593,7 @@ export function createGramBetting(db: DataSource, config: GramBettingConfig, hoo
             network: TonNetwork;
             totalNano: string;
             playerBalancesNano: string;
+            bonusBalancesNano: string;
             pendingWithdrawalsNano: string;
             openPotsNano: string;
             pendingDepositsNano: string;
@@ -481,6 +609,9 @@ export function createGramBetting(db: DataSource, config: GramBettingConfig, hoo
                         coalesce(sum(delta_nano) filter (where account_key = $2 and status = 'posted'), 0)::text as rake,
                         coalesce(sum(delta_nano) filter (where account_key like 'user:%' and status = 'posted'), 0)::text as players,
                         coalesce(sum(delta_nano) filter (where account_key like 'pot:%' and status = 'posted'), 0)::text as pots,
+                        coalesce(sum(delta_nano) filter (where account_key like 'bonus:%' and status = 'posted'), 0)::text as bonus_balances,
+                        coalesce(sum(delta_nano) filter (where account_key like 'bonus:%' and kind = 'bet' and status = 'posted'
+                            and reference in (select id::text from gram_bets where state = 'open' and network = $1)), 0)::text as bonus_in_pots,
                         coalesce(sum(delta_nano) filter (where account_key like 'user:%' and status = 'pending'), 0)::text as pending_deposits
                        from gram_ledger
                       where network = $1`,
@@ -504,17 +635,24 @@ export function createGramBetting(db: DataSource, config: GramBettingConfig, hoo
                 houseBalance()
             ]);
             const held = rowsOf<{
-                rake: string; players: string; pots: string; pending_deposits: string;
+                rake: string; players: string; pots: string;
+                bonus_balances: string; bonus_in_pots: string; pending_deposits: string;
             }>(sums)[0];
             const rake = BigInt(held?.rake ?? '0');
             const players = BigInt(held?.players ?? '0');
-            const pots = BigInt(held?.pots ?? '0');
+            // Only the REAL part of open pots is money owed: bonus stakes in a
+            // pot are virtual, and counting them would shrink the surplus by
+            // money the house wallet never held. Bonus balances likewise are
+            // reported for sight, never subtracted as a debt.
+            const pots = BigInt(held?.pots ?? '0') + BigInt(held?.bonus_in_pots ?? '0');
+            const bonusBalances = BigInt(held?.bonus_balances ?? '0');
             const pendingDeposits = BigInt(held?.pending_deposits ?? '0');
             const pendingWithdrawals = BigInt(rowsOf<{ total: string }>(pending)[0]?.total ?? '0');
             return {
                 network: config.network,
                 totalNano: rake.toString(),
                 playerBalancesNano: players.toString(),
+                bonusBalancesNano: bonusBalances.toString(),
                 pendingWithdrawalsNano: pendingWithdrawals.toString(),
                 openPotsNano: pots.toString(),
                 pendingDepositsNano: pendingDeposits.toString(),

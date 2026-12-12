@@ -39,7 +39,8 @@ const MARKS: Record<ActionKind, { icon: IconName; tone: string }> = {
     'minter-revoke': { icon: 'key', tone: 'bg-danger/15 text-danger' },
     season: { icon: 'trophy', tone: 'bg-accent/15 text-accent' },
     tournament: { icon: 'medal', tone: 'bg-accent/15 text-accent' },
-    rate: { icon: 'coins', tone: 'bg-gold/15 text-gold' }
+    rate: { icon: 'coins', tone: 'bg-gold/15 text-gold' },
+    'gram-grant': { icon: 'gift', tone: 'bg-live/15 text-live' }
 };
 
 export default component LogEntry(props: { row: LogRow; report?: string })

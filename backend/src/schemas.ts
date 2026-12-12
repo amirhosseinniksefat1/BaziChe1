@@ -432,8 +432,11 @@ export const gramState = object({
         walletVersion: string()
     }).optional(),
 
-    /** Posted ledger balance, nanoGram. */
+    /** Posted ledger balance, nanoGram. This is the withdrawable money. */
     balanceNano: string(),
+
+    /** Virtual bonus balance, nanoGram: playable at Gram tables, never withdrawable itself. */
+    bonusNano: string(),
 
     /** Deposits seen on chain but not yet posted, nanoGram. */
     pendingNano: string(),
@@ -534,6 +537,21 @@ export const gramWithdrawInfo = object({
     minNano: string(),
     feeNano: string(),
     balanceNano: string(),
+
+    /**
+     * The deposit gate: this account has held bonus Gram and has not yet made
+     * a qualifying real deposit, so withdrawals are refused until it does.
+     * Bonus play is never gated.
+     */
+    depositRequired: boolean(),
+
+    /** The posted real deposit that lifts the gate, nanoGram. */
+    depositGateNano: string(),
+
+    /** Wagering progress: bonus-funded stakes wagered, total required, and still to go (nanoGram). */
+    wageredNano: string(),
+    wageringRequiredNano: string(),
+    wageringRemainingNano: string(),
     destination: object({ address: string(), rawAddress: string() }).optional()
 });
 
@@ -574,7 +592,10 @@ export type GramWithdrawal = Infer<typeof gramWithdrawal>;
  */
 export const gramHistory = object({
     entries: array(object({
-        kind: enumOf(['deposit', 'bet', 'payout', 'refund', 'fee', 'adjustment']),
+        kind: enumOf(['deposit', 'bet', 'payout', 'refund', 'fee', 'bonus', 'adjustment']),
+
+        /** True when the movement was virtual bonus Gram, not the withdrawable balance. */
+        bonus: boolean(),
         deltaNano: string(),
         status: enumOf(['pending', 'posted', 'reversed']),
         reference: string(),
@@ -601,6 +622,9 @@ export const adminGramRake = object({
     network: enumOf(['testnet', 'mainnet']),
     totalNano: string(),
     playerBalancesNano: string(),
+
+    /** Virtual bonus outstanding in players' bonus balances. Not owed in chain Gram; shown for sight. */
+    bonusBalancesNano: string(),
     pendingWithdrawalsNano: string(),
     openPotsNano: string(),
     pendingDepositsNano: string(),
@@ -619,6 +643,34 @@ export const adminGramRake = object({
 });
 
 export type AdminGramRake = Infer<typeof adminGramRake>;
+
+/**
+ * An admin giving a player free Gram. `bonus` is virtual - playable, never
+ * withdrawable itself; `real` is withdrawable balance the house wallet backs.
+ * `requestId` is the client's uuid for this grant: sending it again answers
+ * the same grant instead of giving twice.
+ */
+export const adminGramGrantInput = object({
+    handle: string({ trim: true, min: 2, max: 32 }),
+    amountNano: string({ max: 24, pattern: /^[0-9]+$/ }),
+    kind: enumOf(['bonus', 'real']),
+    requestId: string({ max: 36, pattern: /^[0-9a-fA-F-]{36}$/ }),
+    reason: string({ trim: true, min: 3, max: 200 })
+});
+
+export type AdminGramGrantInput = Infer<typeof adminGramGrantInput>;
+
+export const adminGramGrant = object({
+    handle: string(),
+    amountNano: string(),
+    kind: enumOf(['bonus', 'real']),
+
+    /** The player's withdrawable and bonus balances after the grant, nanoGram. */
+    balanceNano: string(),
+    bonusNano: string()
+});
+
+export type AdminGramGrant = Infer<typeof adminGramGrant>;
 
 export const walletSignIn = object({
     address: string(),
@@ -2907,7 +2959,10 @@ export const tableSeat = object({
     who: string().optional(),
     invited: string().optional(),
     ready: boolean(),
-    host: boolean()
+    host: boolean(),
+
+    /** This player's rating at the table's game; absent on an empty chair. Unrated reads as the 1200 start. */
+    rating: number().optional()
 });
 
 export type TableSeat = Infer<typeof tableSeat>;

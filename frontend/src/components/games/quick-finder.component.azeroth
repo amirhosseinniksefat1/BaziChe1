@@ -274,7 +274,7 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
                         <p class="text-ui-xs text-faint">{ locale.t('quickMatch.stakeHint') }</p>
                     </Show>
                     <Show when={ gramShort }>
-                        <p class="text-ui-xs font-semibold text-gold">{ locale.t('create.stake.gramShort', { free: gramOf(grams.balanceNano()) }) }</p>
+                        <p class="text-ui-xs font-semibold text-gold">{ locale.t('create.stake.gramShort', { free: gramOf(grams.playableNano()) }) }</p>
                         <Link to="/app/wallet" onClick={ () => props.close(false) } class="inline-flex min-h-11 items-center self-start text-ui-xs font-semibold text-accent hover:underline">{ locale.t('gram.openWallet') }</Link>
                     </Show>
                 </fieldset>

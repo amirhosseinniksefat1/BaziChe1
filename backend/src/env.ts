@@ -226,11 +226,22 @@ export function loadServerConfig()
              * 1000, the 10% decided for the house, and 2000 is the most this
              * server will take). Withdrawal minimum and fee are Gram decimals
              * (empty takes 0.1 and 0.01); the fee comes out of the amount.
+             * The welcome bonus is virtual Gram every account gets once per
+             * network (empty takes 2, 0 turns it off): playable at Gram
+             * tables, never withdrawable itself. The deposit gate is the
+             * posted real deposit an account that has held bonus must make
+             * before it may withdraw (empty takes 0.01, the deposit minimum;
+             * 0 turns the gate off).
              */
             gramStakeTiers: optional('GRAM_STAKE_TIERS'),
             gramRakeBps: optional('GRAM_RAKE_BPS'),
             gramWithdrawMin: optional('GRAM_WITHDRAW_MIN'),
             gramWithdrawFee: optional('GRAM_WITHDRAW_FEE'),
+            gramWelcomeBonus: optional('GRAM_WELCOME_BONUS'),
+            gramWithdrawDepositGate: optional('GRAM_WITHDRAW_DEPOSIT_GATE'),
+            gramWithdrawDepositMin: optional('GRAM_WITHDRAW_DEPOSIT_MIN'),
+            gramRatingBand: optional('GRAM_RATING_BAND'),
+            gramBonusWagerMultiplier: optional('GRAM_BONUS_WAGER_MULTIPLIER'),
 
             /**
              * The owner's Telegram id. A Telegram Mini App session is a guest
@@ -303,13 +314,22 @@ export function loadServerConfig()
 
     for (const [name, value] of [
         ['GRAM_WITHDRAW_MIN', config.gramWithdrawMin],
-        ['GRAM_WITHDRAW_FEE', config.gramWithdrawFee]
+        ['GRAM_WITHDRAW_FEE', config.gramWithdrawFee],
+        ['GRAM_WELCOME_BONUS', config.gramWelcomeBonus],
+        ['GRAM_WITHDRAW_DEPOSIT_GATE', config.gramWithdrawDepositGate],
+        ['GRAM_WITHDRAW_DEPOSIT_MIN', config.gramWithdrawDepositMin],
+        ['GRAM_BONUS_WAGER_MULTIPLIER', config.gramBonusWagerMultiplier]
     ] as const)
     {
         if (value !== '' && !/^[0-9]+(\.[0-9]{1,9})?$/.test(value))
         {
             invalid.push(`${ name } is '${ value }', and has to be a Gram amount like 0.1 or written empty.`);
         }
+    }
+
+    if (config.gramRatingBand !== '' && (!/^[0-9]+$/.test(config.gramRatingBand) || Number(config.gramRatingBand) > 2000))
+    {
+        invalid.push(`GRAM_RATING_BAND is '${ config.gramRatingBand }', and has to be a whole number of rating points from 0 to 2000, or written empty for 200.`);
     }
 
     if (config.adminTelegramId !== '' && !/^[0-9]+$/.test(config.adminTelegramId))
