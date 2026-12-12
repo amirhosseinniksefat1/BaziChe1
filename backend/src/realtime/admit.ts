@@ -24,9 +24,14 @@ export interface AdmitOptions
  * truthy Promise and admit everyone. TypeScript refuses to let that be written here, and this
  * function stays synchronous so it stays that way.
  *
- * It cannot look a session up - that needs the database - so it checks only that a session
- * cookie is PRESENT. Whether it names a live session is settled after the 101, and a socket that
- * fails it is closed 4401 with a close frame rather than destroyed.
+ * It cannot look a session up - that needs the database - so it checks only what the handshake
+ * carries. A session cookie present is the ordinary browser's way in. No cookie is the Telegram
+ * Mini App's: inside that frame the cookie is never delivered, and the framework writes no
+ * `Sec-WebSocket-Protocol` back, so a token offered as a subprotocol would fail the handshake in
+ * the browser - the client instead sends its session token as the first frame (`auth`), and the
+ * gateway holds the socket unidentified, saying nothing, until that frame names a live session
+ * or the deadline closes it 4401. Whether either credential names a live session is settled
+ * after the 101.
  *
  * Three refusals, in cost order:
  *
@@ -34,8 +39,10 @@ export interface AdmitOptions
  *    `localhost:4900` and `PUBLIC_ORIGIN` is `localhost:3100`; `config.origin` alone breaks it
  *    the other way, where the browser and the server share `:4900`. Both are ordinary
  *    deployments, so the gate is the union and is no weaker than the framework's default.
- * 2. A missing or opaque Origin is refused. Stricter than the default, and right: this endpoint
- *    serves browsers, and a browser always sends one.
+ * 2. A missing or opaque Origin is refused for a cookie handshake. The origin check exists
+ *    because a cookie is ambient - another site can spend it - while a token in a frame is
+ *    not: a page that does not hold the token gains an unidentified socket and a deadline,
+ *    nothing else. So a cookieless handshake is admitted to the deadline whatever its Origin.
  * 3. The handshake budget, which is the only meter an upgraded request ever passes.
  */
 export function admit(options: AdmitOptions): (origin: string | null, request: IncomingMessage) => boolean
@@ -48,18 +55,24 @@ export function admit(options: AdmitOptions): (origin: string | null, request: I
 
     return (origin, request) =>
     {
-        if (origin === null || origin === 'null' || !isOurs(origin, request.headers.host, options.origin))
-        {
-            return decided('origin');
-        }
-
         const address = clientAddress(request, options.trustProxy);
         if (!options.limit.take(address))
         {
             return decided('budget');
         }
 
-        return decided(readSessionToken(toWebRequest(request), options.secureCookies) === null ? 'cookie' : null);
+        if (readSessionToken(toWebRequest(request), options.secureCookies) === null)
+        {
+            // No ambient credential to protect: identity, if any, arrives in the first frame.
+            return decided(null);
+        }
+
+        if (origin === null || origin === 'null' || !isOurs(origin, request.headers.host, options.origin))
+        {
+            return decided('origin');
+        }
+
+        return decided(null);
     };
 }
 
@@ -99,6 +112,11 @@ export function toWebRequest(request: IncomingMessage)
     if (cookie !== undefined)
     {
         headers.set('cookie', cookie);
+    }
+    const authorization = request.headers.authorization;
+    if (authorization !== undefined)
+    {
+        headers.set('authorization', authorization);
     }
     return new Request(`http://${ request.headers.host ?? 'local' }${ request.url ?? '/ws' }`, { headers });
 }

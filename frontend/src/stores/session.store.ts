@@ -6,6 +6,7 @@ import { keyStore } from '../lib/device-keys.ts';
 import { forgetEpochKeys } from '../lib/epoch-keys.ts';
 import { disownKeys, keysOwner, ownKeys } from '../lib/key-owner.ts';
 import { setHeldUp } from '../lib/held-up.ts';
+import { forgetSessionToken, keepSessionToken, telegramInitData } from '../lib/session-token.ts';
 import { runtime } from '../lib/runtime.ts';
 import { forgetSigners } from '../lib/sealing.ts';
 import { forgetArchive } from '../services/chat.source.ts';
@@ -118,6 +119,30 @@ export const useSession = createStore((): SessionApi =>
             try
             {
                 const state = await client.auth.me();
+                keepSessionToken(state.token);
+
+                if (state.account == null && state.ended !== 'revoked')
+                {
+                    // Inside Telegram, exchange the signed launch data for a session: the
+                    // cookie a previous visit set is never delivered in that frame, so a
+                    // first launch has nothing `me` can recognise. A refusal here (the
+                    // feature unconfigured, a stale launch) is not fatal - the signed-out
+                    // answer below still stands, and guest sign-in remains.
+                    const initData = telegramInitData();
+                    if (initData !== null)
+                    {
+                        const established = await client.auth.telegram({ input: { initData } }).catch(() => null);
+                        if (established?.account != null)
+                        {
+                            keepSessionToken(established.token);
+                            claimKeys(established.account.id);
+                            setAccount(established.account);
+                            rememberBeenHere(true);
+                            setHeldUp(false);
+                            return;
+                        }
+                    }
+                }
 
                 if (state.account != null)
                 {
@@ -125,6 +150,7 @@ export const useSession = createStore((): SessionApi =>
                 }
                 else if (state.ended === 'revoked')
                 {
+                    forgetSessionToken();
                     await wipeKeys(true);
                 }
 
@@ -165,6 +191,7 @@ export const useSession = createStore((): SessionApi =>
      */
     const forget = () =>
     {
+        forgetSessionToken();
         setAccount(null);
         rememberBeenHere(false);
         settled = Promise.resolve();

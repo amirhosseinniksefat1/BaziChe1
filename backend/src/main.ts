@@ -162,7 +162,8 @@ const identity = createIdentityService(dataSource, {
     chainId: config.chainId,
     rpcUrl: config.rpcUrl,
     sessionTtlSeconds: SESSION_TTL_SECONDS,
-    vault: config.vaultAddress
+    vault: config.vaultAddress,
+    telegramBotToken: config.telegramBotToken
 });
 
 /** One person's comings and goings in a call's room are written in the order they happened. */

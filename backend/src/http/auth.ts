@@ -43,6 +43,19 @@ export function clearSessionCookie(secure: boolean)
 
 export function readSessionToken(request: Request, secure: boolean): string | null
 {
+    // An explicit bearer token wins over the cookie: it is the credential a client inside
+    // Telegram's Mini App frame holds, where the cookie is never delivered, and a client that
+    // went to the trouble of sending one means that session.
+    const authorization = request.headers.get('authorization');
+    if (authorization !== null && authorization.startsWith('Bearer '))
+    {
+        const token = authorization.slice('Bearer '.length).trim();
+        if (token !== '')
+        {
+            return token;
+        }
+    }
+
     const cookies = parseCookies(request);
 
     // Both names are read regardless of which this deployment writes. A server that gains TLS

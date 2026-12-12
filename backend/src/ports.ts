@@ -194,6 +194,8 @@ export interface IdentityPort
         device?: { id: string; exchangeKey: string; signingKey: string; label: string } | undefined;
     }): Promise<Established>;
 
+    signInWithTelegram(input: { initData: string; userAgent: string }): Promise<Established>;
+
     signOut(sessionId: string): Promise<void>;
     signOutEverywhere(userId: string): Promise<number>;
     claimHandle(userId: string, handle: string): Promise<string>;

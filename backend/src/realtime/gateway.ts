@@ -252,6 +252,13 @@ export function attachRealtime(server: Server, deps: GatewayDeps): () => void
                     return;
                 }
 
+                if (frame.t === 'auth')
+                {
+                    // Identity is settled before `handle` ever runs; a second auth frame on a
+                    // bound socket names nobody new.
+                    return;
+                }
+
                 if (frame.t === 'voice')
                 {
                     deps.hub.voice(connection, frame.room, frame.on, frame.muted, frame.opus);
@@ -326,6 +333,21 @@ export function attachRealtime(server: Server, deps: GatewayDeps): () => void
 
                 if (connection.pending)
                 {
+                    const frame = parseClientFrame(text);
+                    if (frame !== null && frame.t === 'auth')
+                    {
+                        // The Telegram Mini App's way in: no cookie reaches this handshake, so
+                        // the token arrives as the first frame instead. One attempt only.
+                        if (!authTried)
+                        {
+                            authTried = true;
+                            identify(new Request('http://local/ws', {
+                                headers: { authorization: `Bearer ${ frame.token }` }
+                            }), true);
+                        }
+                        return;
+                    }
+
                     if (buffered.length >= PRE_AUTH_FRAMES)
                     {
                         socket.close(4400, 'Too eager');
@@ -371,45 +393,79 @@ export function attachRealtime(server: Server, deps: GatewayDeps): () => void
             }, AUTH_DEADLINE_MS);
             deadline.unref();
 
-            // Unobserved, so the `.catch` is mandatory: an `async onConnection` is not an option
-            // because the package does not observe what it returns, and a rejection here would be
-            // an unhandled one.
-            void deps.ports.identity.principal(toWebRequest(request))
-                .then(async (principal) =>
-                {
-                    clearTimeout(deadline);
+            /**
+             * Identity, by either credential: the handshake's cookie, or an `auth` frame's
+             * bearer token. Both may be attempted - a stale cookie beside a good token is the
+             * Mini App's ordinary shape - and the first that names a live session binds. A
+             * failure closes the socket only once every attempt that will be made has failed;
+             * until then the deadline above is the bound, and the server says nothing.
+             *
+             * Unobserved, so the `.catch` is mandatory: an `async onConnection` is not an option
+             * because the package does not observe what it returns, and a rejection here would be
+             * an unhandled one.
+             */
+            let authTried = false;
+            let cookieSettled = false;
+            let authSettled = false;
 
-                    if (principal === null || !connection.pending)
+            const identify = (asked: Request, byFrame = false) =>
+            {
+                void deps.ports.identity.principal(asked)
+                    .then(async (principal) =>
                     {
-                        socket.close(4401, 'Not signed in');
-                        return;
-                    }
+                        if (byFrame)
+                        {
+                            authSettled = true;
+                        }
+                        else
+                        {
+                            cookieSettled = true;
+                        }
 
-                    connection.pending = false;
+                        if (principal === null)
+                        {
+                            if (cookieSettled && authTried && authSettled && connection.pending)
+                            {
+                                clearTimeout(deadline);
+                                socket.close(4401, 'Not signed in');
+                            }
+                            return;
+                        }
 
-                    if (!await deps.hub.bind(connection, principal))
+                        if (!connection.pending)
+                        {
+                            return;
+                        }
+
+                        clearTimeout(deadline);
+                        connection.pending = false;
+
+                        if (!await deps.hub.bind(connection, principal))
+                        {
+                            refusing = true;
+                            return;
+                        }
+
+                        if (closed)
+                        {
+                            deps.hub.release(connection);
+                            return;
+                        }
+
+                        for (const text of buffered.splice(0))
+                        {
+                            handle(text);
+                        }
+                    })
+                    .catch((error) =>
                     {
-                        refusing = true;
-                        return;
-                    }
+                        clearTimeout(deadline);
+                        deps.log.error('realtime bind failed', { connection: connection.id, error });
+                        socket.close(1011, 'Could not start');
+                    });
+            };
 
-                    if (closed)
-                    {
-                        deps.hub.release(connection);
-                        return;
-                    }
-
-                    for (const text of buffered.splice(0))
-                    {
-                        handle(text);
-                    }
-                })
-                .catch((error) =>
-                {
-                    clearTimeout(deadline);
-                    deps.log.error('realtime bind failed', { connection: connection.id, error });
-                    socket.close(1011, 'Could not start');
-                });
+            identify(toWebRequest(request));
         }
     });
 

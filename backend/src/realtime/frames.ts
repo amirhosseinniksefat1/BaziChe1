@@ -37,7 +37,7 @@ export const FRAME_FLOORS: Readonly<Record<string, number>> = { sync: 5000, pres
 
 export const BUDGET_WINDOW_MS = 10_000;
 
-export const FRAME_BUDGETS: Readonly<Record<string, number>> = { voice: 30, signal: 120, sound: 250, play: 40, ping: 10 };
+export const FRAME_BUDGETS: Readonly<Record<string, number>> = { auth: 2, voice: 30, signal: 120, sound: 250, play: 40, ping: 10 };
 
 const FRAME_MAX = 4096;
 
@@ -61,6 +61,7 @@ export type ServerFrame =
 export type Applied = 'now' | 'already' | 'stale';
 
 export type ClientFrame =
+    | { t: 'auth'; token: string }
     | { t: 'sync' }
     | { t: 'presence'; state: PresenceState }
     | { t: 'typing'; id: string }
@@ -163,6 +164,7 @@ const STATES = new Set(['online', 'away']);
  * into the same crash forever and the designed answer, a 4400, never happened.
  */
 const SHAPES: Record<string, ReadonlySet<string>> = Object.assign(Object.create(null), {
+    auth: new Set(['v', 't', 'token']),
     sync: new Set(['v', 't']),
     presence: new Set(['v', 't', 'state']),
     typing: new Set(['v', 't', 'id']),
@@ -227,6 +229,14 @@ export function parseClientFrame(text: string): ClientFrame | null
         {
             return null;
         }
+    }
+
+    if (frame.t === 'auth')
+    {
+        // A session token is 32 random bytes, base64url: 43 characters of this alphabet.
+        return typeof frame.token === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(frame.token)
+            ? { t: 'auth', token: frame.token }
+            : null;
     }
 
     if (frame.t === 'sync')

@@ -112,9 +112,14 @@ describe('the handshake gate', () =>
         expect(gate('null', { cookie: COOKIE })).toBe(false);
     });
 
-    it('refuses a handshake with no session cookie at all', () =>
+    it('admits a cookieless handshake to the auth deadline, whatever its origin', () =>
     {
-        expect(gate('http://localhost:4900', { host: 'localhost:4900' })).toBe(false);
+        // Inside Telegram's Mini App frame no cookie is delivered, and identity arrives as
+        // the first frame's bearer token instead. A page without that token gains an
+        // unidentified socket and the gateway's deadline, nothing else - there is no ambient
+        // credential for a foreign origin to spend.
+        expect(gate('http://localhost:4900', { host: 'localhost:4900' })).toBe(true);
+        expect(gate('null', { host: 'localhost:4900' })).toBe(true);
     });
 
     it('reads the cookie through the http half rather than parsing one of its own', () =>
@@ -132,7 +137,10 @@ describe('the handshake gate', () =>
         // the one that admits sockets is the one nobody would think to check.
         expect(secure('https://nura.games', request({ host: 'nura.games', cookie: '__Host-nura.session=abc' }))).toBe(true);
         expect(secure('https://nura.games', request({ host: 'nura.games', cookie: 'nura.session=abc' }))).toBe(true);
-        expect(secure('https://nura.games', request({ host: 'nura.games', cookie: 'something-else=abc' }))).toBe(false);
+        // No session cookie at all is the cookieless case above, admitted to the deadline.
+        expect(secure('https://nura.games', request({ host: 'nura.games', cookie: 'something-else=abc' }))).toBe(true);
+        // A foreign origin spending a real session cookie is still refused.
+        expect(secure('https://evil.example', request({ host: 'nura.games', cookie: '__Host-nura.session=abc' }))).toBe(false);
     });
 
     it('spends the budget per address and refuses past it, telling the monitor why', () =>

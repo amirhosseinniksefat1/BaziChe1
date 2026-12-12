@@ -1,4 +1,5 @@
 import type { ClientFrame, ServerFrame } from '../api.ts';
+import { sessionToken } from '../lib/session-token.ts';
 
 export interface RealtimeHandlers
 {
@@ -43,7 +44,20 @@ export function createSocketSource(): RealtimeSource
             const next = new WebSocket(`${ scheme }//${ window.location.host }/ws`);
             socket = next;
 
-            next.onopen = () => handlers.onOpen();
+            next.onopen = () =>
+            {
+                // Identity first, before anything the store sends on open: inside Telegram's
+                // Mini App frame no cookie reaches this handshake, so the token the browser
+                // holds is presented as the first frame. The framework writes no
+                // Sec-WebSocket-Protocol back, so a subprotocol token would fail the
+                // handshake in the browser; a frame cannot.
+                const token = sessionToken();
+                if (token !== null)
+                {
+                    next.send(JSON.stringify({ v: 1, t: 'auth', token }));
+                }
+                handlers.onOpen();
+            };
 
             next.onmessage = (event) =>
             {

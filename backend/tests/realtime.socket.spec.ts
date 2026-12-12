@@ -311,10 +311,13 @@ const COOKIE = 'nura.session=token';
 
 describe('the handshake', () =>
 {
-    it('refuses a socket with no session cookie before any upgrade', async () =>
+    it('admits a socket with no session cookie to the auth deadline', async () =>
     {
+        // The Telegram Mini App shape: identity arrives as the first frame's bearer token,
+        // because no cookie is delivered in that frame. The gate admits the upgrade and the
+        // gateway holds it unidentified until the frame - or the deadline - settles it.
         const talker = talk('/ws', { Origin: 'http://localhost:3100' });
-        expect(await talker.status).toBe(403);
+        expect(await talker.status).toBe(101);
         talker.end();
     });
 
@@ -344,10 +347,6 @@ describe('the handshake', () =>
         expect(await foreign.status).toBe(403);
         foreign.end();
 
-        const unsigned = talk('/ws', { Origin: 'http://localhost:3100' });
-        expect(await unsigned.status).toBe(403);
-        unsigned.end();
-
         const beside = talk('/ws/', { Origin: 'http://localhost:3100', Cookie: COOKIE });
         expect(await beside.status).toBe(404);
         beside.end();
@@ -360,7 +359,7 @@ describe('the handshake', () =>
         await settle();
         admitted.end();
 
-        expect(watched).toEqual(['asked', 'gated origin', 'asked', 'gated cookie', 'asked', 'gated through', 'opened', 'closed 1000']);
+        expect(watched).toEqual(['asked', 'gated origin', 'asked', 'gated through', 'opened', 'closed 1000']);
     });
 
     it('takes away every listener it put on the server when it is detached', () =>
@@ -532,9 +531,26 @@ describe('a bound socket', () =>
 
         const since = noted.slice(mark);
 
-        // Promptly, from the answer - not five seconds later from the deadline.
+        // Not bound: the answer was nobody, and no auth frame followed it.
         expect(since).toContain('principal -> null');
         expect(since).not.toContain('bound alex');
+
+        identify = async () => PRINCIPAL;
+        talker.end();
+    });
+
+    it('binds a cookieless socket by the bearer token in its first auth frame', async () =>
+    {
+        identify = async (request) =>
+            request.headers.get('authorization') === `Bearer ${ 'a'.repeat(43) }` ? PRINCIPAL : null;
+        const mark = noted.length;
+        const talker = talk('/ws', { Origin: 'null' });
+
+        expect(await talker.status).toBe(101);
+        talker.send({ v: 1, t: 'auth', token: 'a'.repeat(43) });
+        await settle(400);
+
+        expect(noted.slice(mark)).toContain('bound alex');
 
         identify = async () => PRINCIPAL;
         talker.end();

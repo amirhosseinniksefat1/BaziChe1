@@ -2,6 +2,7 @@ import { createClient, readManifest, type Manifest } from '@azerothjs/http/api/s
 
 import type { Api } from '../../backend/src/api.ts';
 import { sent } from './lib/read-again.ts';
+import { sessionToken } from './lib/session-token.ts';
 
 export type {
     Account,
@@ -163,7 +164,14 @@ export function onUnauthorized(listener: () => void)
 
 const heard = async (request: Request) =>
 {
-    const response = await sent(request, REQUEST_MS);
+    // The token this browser holds itself, for the Telegram Mini App frame where the session
+    // cookie is never delivered back. Absent outside that frame's sign-in, and then the cookie
+    // alone speaks, as before.
+    const token = sessionToken();
+    const asked = token === null
+        ? request
+        : new Request(request, { headers: { ...Object.fromEntries(request.headers), authorization: `Bearer ${ token }` } });
+    const response = await sent(asked, REQUEST_MS);
 
     if (response.status === 401)
     {

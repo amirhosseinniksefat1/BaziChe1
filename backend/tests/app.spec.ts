@@ -2792,7 +2792,7 @@ describe('who is signed in, asked by the browser', () =>
         const response = await me(appAs(true, null));
         const set = response.headers.get('set-cookie') ?? '';
 
-        expect(await response.json()).toEqual({ account: DANA });
+        expect(await response.json()).toEqual({ account: DANA, token: 'the-token' });
         expect(set).toContain('nura.session=the-token');
         expect(set).toContain(`Max-Age=${ 30 * 24 * 60 * 60 }`);
     });

@@ -2367,7 +2367,8 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         chainId: config.chainId,
         rpcUrl: config.rpcUrl,
         sessionTtlSeconds: SESSION_TTL_SECONDS,
-        vault: config.vaultAddress
+        vault: config.vaultAddress,
+        telegramBotToken: config.telegramBotToken
     });
 
     const present = (row: {
@@ -2600,6 +2601,13 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
                 }
 
                 const row = await identity.profileFor(userId);
+                return { token: result.token, account: present(row!) };
+            },
+
+            async signInWithTelegram(input)
+            {
+                const result = await identity.signInWithTelegram(input);
+                const row = await identity.profileFor(result.principal.userId);
                 return { token: result.token, account: present(row!) };
             },
 

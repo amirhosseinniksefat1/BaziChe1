@@ -12,7 +12,11 @@ const optional = (name: string, options: { secret?: boolean } = {}): ConfigVar<s
 
 const unwritten = (shape: Record<string, ConfigVar<unknown>>) =>
     Object.values(shape)
-        .filter((variable) => variable.defaultValue === '' && process.env[variable.name] === undefined)
+        .filter((variable) => variable.defaultValue === '' && process.env[variable.name] === undefined
+            // TELEGRAM_BOT_TOKEN may be absent outright, not merely written empty: it arrived
+            // after deployments were already running with the names before it, and a boot that
+            // refuses until an operator adds a name is an outage for a feature nobody enabled.
+            && variable.name !== 'TELEGRAM_BOT_TOKEN')
         .map((variable) => `  - ${ variable.name } is required and missing (write it empty to leave its feature off)`);
 
 export const SECRET_LEAST = 32;
@@ -160,7 +164,15 @@ export function loadServerConfig()
              * The bearer token a monitor outside sends for `GET /api/metrics`. Written empty, the
              * endpoint is off, and nobody can tell it from an address nothing is served at.
              */
-            metricsToken: optional('METRICS_TOKEN', { secret: true })
+            metricsToken: optional('METRICS_TOKEN', { secret: true }),
+
+            /**
+             * The Telegram bot whose Mini App this is. Its token verifies the signed
+             * `initData` a Mini App launch carries, and nothing else reads it. Written empty -
+             * or not written at all, see `unwritten` - Telegram sign-in is off and every other
+             * way in works as before.
+             */
+            telegramBotToken: optional('TELEGRAM_BOT_TOKEN', { secret: true })
     };
 
     const missing = unwritten(shape);

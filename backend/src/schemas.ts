@@ -349,6 +349,14 @@ export const sessionState = object({
     account: account.optional(),
 
     /**
+     * The session token itself, for a client that cannot rely on the cookie being delivered -
+     * inside Telegram's Mini App frame it is not. The browser keeps it and sends it back as
+     * `Authorization: Bearer`, and as the first realtime frame. It is the same token the
+     * cookie carries, never a second credential.
+     */
+    token: string().optional(),
+
+    /**
      * Said only when the cookie the browser sent named a session that was ENDED, rather than one
      * that ran out: signed out everywhere, its device revoked, or the staff signing the person out.
      * The browser throws its chat keys away on this alone. A session that ran out says nothing, and
@@ -372,6 +380,11 @@ export const challenge = object({
 });
 
 export type Challenge = Infer<typeof challenge>;
+
+/** The raw signed string a Telegram Mini App launch carries. Verified on the server, never parsed for trust on the client. */
+export const telegramSignIn = object({
+    initData: string({ max: 8192 })
+});
 
 export const walletSignIn = object({
     address: string(),

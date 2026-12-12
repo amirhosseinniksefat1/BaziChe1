@@ -14,6 +14,7 @@ import { User } from '../../entities/user.entity.ts';
 import { AVATAR_MAX_BYTES, avatarHashOf, avatarUrl, sniffAvatar } from './avatar.ts';
 import { candidatesFor, checkHandle, handleFromAddress, normalizeHandle } from './handle.ts';
 import { signInText, verifySignature } from './signature.ts';
+import { verifyTelegramInitData } from './telegram.ts';
 import { PROFILE_LOOKS, chosenIn, type ProfileLooks } from '../shop/looks.ts';
 
 /** Five minutes. A signature older than this is refused however valid it is. */
@@ -31,6 +32,9 @@ export interface IdentityConfig
     rpcUrl: string;
     sessionTtlSeconds: number;
     vault: string;
+
+    /** The Telegram bot token initData is verified against. Empty: Telegram sign-in is off. */
+    telegramBotToken: string;
 }
 
 interface UserRow
@@ -311,6 +315,104 @@ export function createIdentityService(db: DataSource, config: IdentityConfig)
                 proof: { attested: verdict.attestation, address, message: challenge.message, signature: input.signature },
                 created
             };
+        },
+
+        /**
+         * Verifies a Telegram Mini App launch and opens a session for that Telegram account.
+         *
+         * The session is a GUEST session, deliberately: guest is this codebase's word for a
+         * session with no wallet behind it, and everything on chain is refused for one
+         * (`offChain`). A Telegram account has proved who it is, not that it holds a wallet,
+         * so it plays free tables exactly as a guest does and nothing can offer it a stake.
+         * The account itself is no guest - it is named, persistent, and the same Telegram id
+         * returns to it - only the session carries the flag, as a wallet account's guest
+         * session does.
+         */
+        async signInWithTelegram(input: { initData: string; userAgent: string }): Promise<SignedIn & { created: boolean }>
+        {
+            if (config.telegramBotToken === '')
+            {
+                throw new HttpError(503, 'Telegram sign-in is not configured here.', { code: 'telegram-unconfigured', expose: true });
+            }
+
+            const verdict = verifyTelegramInitData(input.initData, config.telegramBotToken);
+            if (!verdict.ok)
+            {
+                // One message for every failure, as the wallet route does: which check refused
+                // is only useful to somebody forging launches.
+                throw new UnauthorizedError('That Telegram sign-in could not be verified. Reopen the game from the bot.');
+            }
+
+            const telegram = verdict.user;
+            const existing = await db.query(
+                `select u.id, u.handle, u.display_name, u.bio, u.hue, u.is_minor, u.is_suspended
+                 from telegram_accounts t join users u on u.id = t.user_id
+                 where t.telegram_id = $1`,
+                [telegram.id]
+            );
+
+            let user = rowsOf<UserRow>(existing)[0];
+            const created = user === undefined;
+            if (user === undefined)
+            {
+                const wanted = telegram.username !== undefined && checkHandle(telegram.username) === null
+                    ? normalizeHandle(telegram.username)
+                    : `tg${ telegram.id.slice(-8) }`;
+                const displayName = [telegram.firstName, telegram.lastName]
+                    .filter((part) => part !== undefined && part !== '')
+                    .join(' ')
+                    .slice(0, 40);
+                const hue = Number(BigInt(telegram.id) % 360n);
+                user = await insertUser(wanted, displayName, hue);
+
+                try
+                {
+                    await db.query(
+                        `insert into telegram_accounts (user_id, telegram_id, username, last_used_at)
+                         values ($1, $2, $3, now())`,
+                        [user.id, telegram.id, telegram.username ?? '']
+                    );
+                }
+                catch (error)
+                {
+                    if ((error as { code?: string }).code !== '23505')
+                    {
+                        throw error;
+                    }
+
+                    // Two first launches at once: the unique index picked the other one, and
+                    // this sign-in belongs to that account.
+                    const raced = await db.query(
+                        `select u.id, u.handle, u.display_name, u.bio, u.hue, u.is_minor, u.is_suspended
+                         from telegram_accounts t join users u on u.id = t.user_id
+                         where t.telegram_id = $1`,
+                        [telegram.id]
+                    );
+                    user = rowsOf<UserRow>(raced)[0];
+                }
+            }
+
+            if (user.is_suspended)
+            {
+                const held = await db.getRepository(Suspension).findOneBy({ userId: user.id });
+
+                throw new HttpError(403, 'This account is suspended.', {
+                    code: 'suspended',
+                    details: {
+                        ...(held === null ? {} : { category: held.category }),
+                        ...(held === null || held.until === null ? {} : { until: held.until.toISOString() }),
+                        ...(isAddress(config.vault) ? { vault: config.vault } : {})
+                    }
+                });
+            }
+
+            await db.query(
+                'update telegram_accounts set username = $2, last_used_at = now() where telegram_id = $1',
+                [telegram.id, telegram.username ?? '']
+            );
+
+            const { token, sessionId } = await openSession(user.id, input.userAgent, true);
+            return { token, principal: principalOf(user, sessionId, true), created };
         },
 
         /** Every live session id for an account, so the gateway can close each one by code. */

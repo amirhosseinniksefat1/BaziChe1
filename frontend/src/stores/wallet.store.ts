@@ -4,6 +4,7 @@ import { NURA_CHAIN, chainIsConfigured } from '../data/chain.ts';
 import { keyStore, type DeviceKeys } from '../lib/device-keys.ts';
 import { GUEST_RDNS, guestAddress, guestKey, guestProvider, heldGuest, isGuestProvider, keepGuest } from '../lib/guest.ts';
 import { keptInvite, letInviteGo } from '../lib/invite.ts';
+import { keepSessionToken } from '../lib/session-token.ts';
 import {
     detect,
     discoverWallets,
@@ -520,6 +521,7 @@ export const useWallet = createStore(() =>
                 });
 
                 letInviteGo();
+                keepSessionToken(established.token);
                 setStatus('connected');
                 return established.account ?? null;
             }

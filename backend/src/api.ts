@@ -265,6 +265,7 @@ import {
     tableSummary,
     sessionState,
     signOutResult,
+    telegramSignIn,
     socialGraph,
     suggestionList,
     walletSignIn,
@@ -407,7 +408,7 @@ export function buildApi(ports: Ports)
                 const token = readSessionToken(context.request, ports.identity.secureCookies);
                 return token === null
                     ? { account }
-                    : reply(200, { account }, { 'set-cookie': sessionCookie(token, ports.identity.secureCookies) });
+                    : reply(200, { account, token }, { 'set-cookie': sessionCookie(token, ports.identity.secureCookies) });
             }),
 
             /**
@@ -439,7 +440,29 @@ export function buildApi(ports: Ports)
                         device: context.input.device
                     });
 
-                    return reply(200, { account: asSignedIn(established.account, context.input.guest === true) }, {
+                    return reply(200, { account: asSignedIn(established.account, context.input.guest === true), token: established.token }, {
+                        'set-cookie': sessionCookie(established.token, ports.identity.secureCookies)
+                    });
+                }
+            ),
+
+            /**
+             * Verifies a Telegram Mini App launch (`initData`) and opens a session for that
+             * Telegram account. The answer carries the token as well as setting the cookie:
+             * inside Telegram's frame the cookie is never delivered back, so the token in the
+             * body is the credential the client actually holds.
+             */
+            telegram: routes.post(
+                '/telegram',
+                { input: telegramSignIn, output: sessionState },
+                async (context) =>
+                {
+                    const established = await ports.identity.signInWithTelegram({
+                        initData: context.input.initData,
+                        userAgent: context.request.headers.get('user-agent') ?? ''
+                    });
+
+                    return reply(200, { account: asSignedIn(established.account, true), token: established.token }, {
                         'set-cookie': sessionCookie(established.token, ports.identity.secureCookies)
                     });
                 }
