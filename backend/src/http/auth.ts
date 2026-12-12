@@ -28,10 +28,11 @@ export function sessionCookie(token: string, secure: boolean)
         httpOnly: true,
         secure,
 
-        // Lax, not Strict: a link from a chat app into a table must arrive signed in, and Lax
-        // already refuses the cross-site POST that CSRF needs. Not None, which would send this
-        // cookie to any site that asks.
-        sameSite: 'lax'
+        // None under TLS, Lax without it: the game runs inside Telegram as a Mini App, a
+        // cross-site frame where a Lax session cookie is never delivered, so the live
+        // WebSocket handshake arrived with no cookie and was refused. Same-site writes are
+        // still refused by the origin check in http/origin.ts.
+        sameSite: secure ? 'none' : 'lax'
     });
 }
 
