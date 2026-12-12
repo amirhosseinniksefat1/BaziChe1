@@ -105,6 +105,41 @@ const MEMO_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const newMemo = (): string =>
     `baziche-${ [...randomBytes(12)].map((byte) => MEMO_ALPHABET[byte % MEMO_ALPHABET.length]).join('') }`;
 
+/** What the panel reports about a connect or deposit that stopped. Mirrors the schema. */
+export interface GramClientDiagnosticInput
+{
+    flow: 'connect' | 'deposit';
+    stage: string;
+    connected?: boolean | undefined;
+    chain?: string | undefined;
+    errorName?: string | undefined;
+    errorMessage?: string | undefined;
+}
+
+/**
+ * An error message with anything identifying taken out, capped for one log line.
+ *
+ * Wallet and kit errors happily quote the address, memo or manifest URL they choked on;
+ * none of that belongs in a log a diagnostic route can be made to write. Raw and friendly
+ * address spellings, deposit memos, URLs and long base64-ish runs become `[redacted]`.
+ */
+const scrubbed = (text: string | undefined, cap: number): string | undefined =>
+{
+    if (text === undefined)
+    {
+        return undefined;
+    }
+    const clean = text
+        .replace(/https?:\/\/\S+/g, '[redacted]')
+        .replace(/baziche-[A-Za-z0-9]+/g, '[redacted]')
+        .replace(/-?\d+:[0-9a-fA-F]{32,}/g, '[redacted]')
+        .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[redacted]')
+        .replace(/[^\x20-\x7e]/g, ' ')
+        .trim()
+        .slice(0, cap);
+    return clean === '' ? undefined : clean;
+};
+
 export function createGramService(
     db: DataSource,
     config: GramConfig,
@@ -411,6 +446,29 @@ export function createGramService(
                 });
             }
             return this.state(userId);
+        },
+
+        /**
+         * One line saying where a player's connect or deposit stopped, for the log alone.
+         * The schema closed flow and stage to enums; the error text is scrubbed here, so
+         * the line can name the failure without carrying an address or memo with it.
+         * A failure stage is said at warn, where the other refusals are.
+         */
+        noteClientDiagnostic(diagnostic: GramClientDiagnosticInput): void
+        {
+            const failed = diagnostic.stage.endsWith('-failed');
+            config.note?.('gram client diagnostic', {
+                flow: diagnostic.flow,
+                stage: diagnostic.stage,
+                ...(diagnostic.connected === undefined ? {} : { connected: diagnostic.connected }),
+                ...(diagnostic.chain === undefined ? {} : { chain: diagnostic.chain }),
+                ...(scrubbed(diagnostic.errorName, 64) === undefined
+                    ? {}
+                    : { errorName: scrubbed(diagnostic.errorName, 64) }),
+                ...(scrubbed(diagnostic.errorMessage, 200) === undefined
+                    ? {}
+                    : { errorMessage: scrubbed(diagnostic.errorMessage, 200) })
+            }, failed ? 'warn' : 'info');
         }
     };
 }

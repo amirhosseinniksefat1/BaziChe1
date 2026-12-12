@@ -2699,7 +2699,8 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
             challenge: (me) => gram.challenge(me),
             link: (me, input) => gram.link(me, input),
             depositInfo: (me) => gram.depositInfo(me),
-            checkDeposits: (me) => gram.checkDeposits(me)
+            checkDeposits: (me) => gram.checkDeposits(me),
+            noteClientDiagnostic: (diagnostic) => gram.noteClientDiagnostic(diagnostic)
         },
 
         invites: {

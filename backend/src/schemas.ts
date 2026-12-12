@@ -490,6 +490,30 @@ export const gramLinkInput = object({
 
 export type GramLinkInput = Infer<typeof gramLinkInput>;
 
+/**
+ * What the Gram panel was doing when a connect or deposit stopped, for the server log
+ * alone. A wallet prompt that never appears leaves no other trace: the toast is generic
+ * by design and the browser console is on the player's phone. Flow and stage are closed
+ * vocabularies; the error name and message are the one free text allowed, length-capped
+ * here and scrubbed of addresses, memos and URLs again on the server before logging -
+ * a diagnostic must never become a way to write an address into the log.
+ */
+export const gramClientDiagnostic = object({
+    flow: enumOf(['connect', 'deposit']),
+    stage: enumOf([
+        'click', 'kit-loaded', 'kit-failed', 'restored', 'modal-opened', 'modal-closed',
+        'connected-account-check', 'send-started', 'send-sent', 'send-failed', 'connect-failed'
+    ]),
+    connected: boolean().optional(),
+    chain: enumOf(['-239', '-3', 'other']).optional(),
+    errorName: string({ max: 64 }).optional(),
+    errorMessage: string({ max: 200 }).optional()
+});
+
+export type GramClientDiagnostic = Infer<typeof gramClientDiagnostic>;
+
+export const gramDiagnosticAck = object({});
+
 export const walletSignIn = object({
     address: string(),
     nonce: string(),

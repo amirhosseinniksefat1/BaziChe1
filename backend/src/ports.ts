@@ -120,7 +120,8 @@ import type {
     GramState,
     GramChallenge,
     GramDepositInfo,
-    GramLinkInput
+    GramLinkInput,
+    GramClientDiagnostic
 } from './schemas.ts';
 import type { Infer } from '@azerothjs/schema';
 import type { tournamentCreateInput, tournamentList, tournamentsQuery, AdminRate, adminRateInput, AdminTournament, AdminTournaments, TournamentDetail, adminTournamentRemove, adminTournamentSwitch, adminTournamentTime, adminTournamentsQuery, adminMinterInput, adminMinterSentInput, adminCampaignInput, adminCampaignMove, adminCampaignsQuery, adminRewardDecision, adminRewardsQuery, adminCheckClose, adminChecksQuery, adminClearInput, adminGameInput, adminLiftInput, adminNoticeEnd, adminNoticeInput, adminSeasonStart, adminMatchesQuery, adminLiveQuery, adminTablesQuery, adminNoteInput, adminPeopleQuery, adminReportsQuery, adminReviewInput, adminGiveInput, adminTakeInput, adminShopFeatureInput, adminShopItemInput, adminShopRepriceInput, adminShopOrdersQuery, adminShopRefundInput, adminSignOutInput, adminMinorInput, adminSuspendInput, adminVoidInput, adminCloseInput, matchEvent, shopBalance, shopEarnings, shopOrders, staffInput, staffLogQuery } from './schemas.ts';
@@ -1154,6 +1155,9 @@ export interface GramPort
 
     /** Scan the house wallet now and answer with the refreshed state. */
     checkDeposits(me: string): Promise<GramState>;
+
+    /** One line for the server log saying where a connect or deposit stopped. */
+    noteClientDiagnostic(diagnostic: GramClientDiagnostic): void;
 }
 
 export interface Ports

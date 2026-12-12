@@ -272,6 +272,8 @@ import {
     gramChallenge,
     gramDepositInfo,
     gramLinkInput,
+    gramClientDiagnostic,
+    gramDiagnosticAck,
     socialGraph,
     suggestionList,
     walletSignIn,
@@ -974,7 +976,16 @@ export function buildApi(ports: Ports)
                 (context) => ports.gram.depositInfo(context.principal.userId)),
 
             depositCheck: routes.post('/deposit-check', { output: gramState },
-                (context) => ports.gram.checkDeposits(context.principal.userId))
+                (context) => ports.gram.checkDeposits(context.principal.userId)),
+
+            /** The panel's stage beacon: logged and forgotten, like the launch one. */
+            clientDiagnostic: routes.post('/client-diagnostic',
+                { input: gramClientDiagnostic, output: gramDiagnosticAck },
+                (context) =>
+                {
+                    ports.gram.noteClientDiagnostic(context.input);
+                    return {};
+                })
         })),
 
         /**

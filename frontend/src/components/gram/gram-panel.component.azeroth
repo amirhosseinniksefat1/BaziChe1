@@ -7,6 +7,7 @@ import IconButton from '../ui/icon-button.component.azeroth';
 import Input from '../ui/input.component.azeroth';
 import Panel from '../ui/panel.component.azeroth';
 import Skeleton from '../ui/skeleton.component.azeroth';
+import { beginCell } from '@ton/core';
 import type { TonConnectUI } from '@tonconnect/ui';
 
 /**
@@ -29,18 +30,66 @@ import type { TonConnectUI } from '@tonconnect/ui';
  * While no house wallet is configured the deposit section says so and shows no address.
  */
 /**
+ * Where a connect or deposit stopped, said to the server log. A wallet prompt that
+ * never appears otherwise leaves no trace: the toast is generic and the console is on
+ * the player's phone. Stages and booleans only, plus the error's name and a scrubbed,
+ * capped message - never an address, memo or payload. Fire-and-forget: a diagnostic
+ * must never be the thing that breaks a deposit.
+ */
+type GramStage = 'click' | 'kit-loaded' | 'kit-failed' | 'restored' | 'modal-opened'
+    | 'modal-closed' | 'connected-account-check' | 'send-started' | 'send-sent'
+    | 'send-failed' | 'connect-failed';
+
+const scrubbed = (text: string, cap: number): string => text
+    .replace(/https?:\/\/\S+/g, '[redacted]')
+    .replace(/baziche-[A-Za-z0-9]+/g, '[redacted]')
+    .replace(/-?\d+:[0-9a-fA-F]{32,}/g, '[redacted]')
+    .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[redacted]')
+    .slice(0, cap);
+
+const reportStage = (
+    flow: 'connect' | 'deposit',
+    stage: GramStage,
+    extra: { connected?: boolean; chain?: string; error?: unknown } = {}
+): void =>
+{
+    const error = extra.error;
+    void client.gram.clientDiagnostic({
+        input: {
+            flow,
+            stage,
+            ...(extra.connected === undefined ? {} : { connected: extra.connected }),
+            ...(extra.chain === undefined
+                ? {}
+                : { chain: (extra.chain === '-239' || extra.chain === '-3' ? extra.chain : 'other') as '-239' | '-3' | 'other' }),
+            ...(error === undefined
+                ? {}
+                : {
+                    errorName: scrubbed(error instanceof Error ? error.name : 'Error', 64),
+                    errorMessage: scrubbed(error instanceof Error ? error.message : String(error), 200)
+                })
+        }
+    }).catch(() => undefined);
+};
+
+/**
  * One TonConnectUI for the whole page, shared by connect and deposit and by every
  * mount of this panel (profile and wallet page). Each instance renders its modal
  * into the same #tc-widget-root and restores the same stored session, so a second
  * instance fights the first over the modal and the session; and
  * setConnectionNetwork throws while a wallet is connected, so it may only be
  * called after connectionRestored settles and only while disconnected.
+ *
+ * A failed kit load must not poison the page: the cached promise is dropped on
+ * rejection, or every later tap re-awaits the same failure and toasts instantly
+ * with no prompt, forever. A rejected connectionRestored likewise means "no
+ * session came back", not "deposits are impossible" - the modal can still connect.
  */
 let sharedUi: TonConnectUI | null = null;
 
 let sharedUiComing: Promise<TonConnectUI> | null = null;
 
-const tonConnectUi = async (): Promise<TonConnectUI> =>
+const tonConnectUi = async (flow: 'connect' | 'deposit'): Promise<TonConnectUI> =>
 {
     if (sharedUi === null)
     {
@@ -52,10 +101,25 @@ const tonConnectUi = async (): Promise<TonConnectUI> =>
             });
             return sharedUi;
         });
-        await sharedUiComing;
+        try
+        {
+            await sharedUiComing;
+        }
+        catch (error)
+        {
+            sharedUiComing = null;
+            reportStage(flow, 'kit-failed', { error });
+            throw error;
+        }
+        reportStage(flow, 'kit-loaded');
     }
-    await sharedUi!.connectionRestored;
-    return sharedUi!;
+    const ui = sharedUi!;
+    await ui.connectionRestored.catch(() => false);
+    reportStage(flow, 'restored', {
+        connected: ui.connected,
+        ...(ui.account === null ? {} : { chain: ui.account.chain })
+    });
+    return ui;
 };
 
 /**
@@ -63,7 +127,7 @@ const tonConnectUi = async (): Promise<TonConnectUI> =>
  * picking a wallet rejects, so the button never hangs; picking one closes the
  * modal with 'wallet-selected' and the status change that follows resolves.
  */
-const connectViaModal = async (ui: TonConnectUI): Promise<void> =>
+const connectViaModal = async (ui: TonConnectUI, flow: 'connect' | 'deposit'): Promise<void> =>
 {
     await new Promise<void>((resolve, reject) =>
     {
@@ -87,12 +151,18 @@ const connectViaModal = async (ui: TonConnectUI): Promise<void> =>
         }, (error) => settle(() => reject(error)));
         const unsubscribeModal = ui.onModalStateChange((state) =>
         {
-            if (state.status === 'closed' && state.closeReason === 'action-cancelled' && !ui.connected)
+            if (state.status === 'closed')
             {
-                settle(() => reject(new Error('modal-closed')));
+                reportStage(flow, 'modal-closed', { connected: ui.connected });
+                if (state.closeReason === 'action-cancelled' && !ui.connected)
+                {
+                    settle(() => reject(new Error('modal-closed')));
+                }
             }
         });
-        void ui.openModal().catch((error: unknown) => settle(() => reject(error)));
+        void ui.openModal()
+            .then(() => reportStage(flow, 'modal-opened', { connected: ui.connected }))
+            .catch((error: unknown) => settle(() => reject(error)));
     });
 };
 
@@ -198,39 +268,63 @@ export default component GramPanel(props: { class?: string })
             return;
         }
         sending = true;
+        reportStage('deposit', 'click');
         try
         {
-            const [ui, { beginCell }] = await Promise.all([
-                tonConnectUi(),
-                import('@ton/core')
-            ]);
+            const ui = await tonConnectUi('deposit');
             const chain: '-239' | '-3' = held.network === 'mainnet' ? '-239' : '-3';
+            const linked = wallet;
+            const matches = () => ui.account !== null && linked !== null
+                && ui.account.chain === chain
+                && ui.account.address.toLowerCase() === linked.rawAddress.toLowerCase();
+            if (ui.connected && !matches())
+            {
+                // A session left over from another wallet or network (an earlier
+                // mainnet attempt, say) can never send this deposit. Drop it and
+                // connect afresh instead of dead-ending on a wrong-wallet toast.
+                await ui.disconnect().catch(() => undefined);
+            }
             if (!ui.connected)
             {
-                ui.setConnectionNetwork(chain);
-                ui.setConnectRequestParameters(null);
-                await connectViaModal(ui);
+                // Best-effort: these throw while a wallet is connected, and a kit
+                // that still thinks it is connected must not stop the picker opening.
+                try
+                {
+                    ui.setConnectionNetwork(chain);
+                    ui.setConnectRequestParameters(null);
+                }
+                catch
+                {
+                    // The account check below is the real guard.
+                }
+                await connectViaModal(ui, 'deposit');
             }
             const account = ui.account;
-            if (account === null || account.chain !== chain
-                || wallet === null || account.address.toLowerCase() !== wallet.rawAddress.toLowerCase())
+            reportStage('deposit', 'connected-account-check', {
+                connected: ui.connected,
+                ...(account === null ? {} : { chain: account.chain })
+            });
+            if (account === null || !matches() || linked === null)
             {
                 throw new Error('wrong-wallet');
             }
             // The memo as a text comment: opcode 0, then the string. It is how the
             // server knows whose balance this transfer credits.
             const payload = beginCell().storeUint(0, 32).storeStringTail(deposit.memo).endCell().toBoc().toString('base64');
+            reportStage('deposit', 'send-started', { connected: true, chain });
             await ui.sendTransaction({
                 validUntil: Math.floor(Date.now() / 1000) + 300,
                 network: chain,
-                from: wallet.rawAddress,
+                from: linked.rawAddress,
                 messages: [{ address: deposit.houseWallet, amount: nano.toString(), payload }]
             });
+            reportStage('deposit', 'send-sent', { connected: true, chain });
             toasts.show({ kind: 'success', text: locale.t('gram.depositSent') });
             await checkNow();
         }
         catch (error)
         {
+            reportStage('deposit', 'send-failed', { error });
             console.warn('[gram] deposit failed', error instanceof Error ? `${ error.name }: ${ error.message }` : String(error));
             toasts.show({
                 kind: 'error',
@@ -273,11 +367,12 @@ export default component GramPanel(props: { class?: string })
             return;
         }
         connecting = true;
+        reportStage('connect', 'click');
 
         try
         {
             const [ui, challenge] = await Promise.all([
-                tonConnectUi(),
+                tonConnectUi('connect'),
                 client.gram.challenge()
             ]);
 
@@ -323,6 +418,10 @@ export default component GramPanel(props: { class?: string })
 
                 const unsubscribeModal = ui.onModalStateChange((state) =>
                 {
+                    if (state.status === 'closed')
+                    {
+                        reportStage('connect', 'modal-closed', { connected: ui.connected });
+                    }
                     if (state.status === 'closed' && state.closeReason === 'action-cancelled' && !ui.connected)
                     {
                         unsubscribeModal();
@@ -331,7 +430,9 @@ export default component GramPanel(props: { class?: string })
                     }
                 });
 
-                void ui.openModal().catch(reject);
+                void ui.openModal()
+                    .then(() => reportStage('connect', 'modal-opened', { connected: ui.connected }))
+                    .catch(reject);
             });
 
             held = linked;
@@ -340,6 +441,7 @@ export default component GramPanel(props: { class?: string })
         }
         catch (error)
         {
+            reportStage('connect', 'connect-failed', { error });
             console.warn('[gram] connect failed', error instanceof Error ? `${ error.name }: ${ error.message }` : String(error));
             const said = error instanceof ApiError && error.code === 'ton-unreachable'
                 ? 'gram.unreachable'

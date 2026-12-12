@@ -290,3 +290,61 @@ describe('tonconnect manifest', () =>
         });
     });
 });
+
+describe('gram client diagnostic', () =>
+{
+    it('logs the stage and scrubbed error, never an address, memo or URL', () =>
+    {
+        const lines: { event: string; fields: Record<string, unknown>; level?: string }[] = [];
+        const { db } = fakeDb();
+        const gram = createGramService(db, {
+            origin: `https://${ DOMAIN }`,
+            network: 'testnet',
+            houseWallet: '',
+            apiUrl: '',
+            note: (event, fields, level) => lines.push({ event, fields, level })
+        }, noTgKey);
+        gram.noteClientDiagnostic({
+            flow: 'deposit',
+            stage: 'send-failed',
+            connected: true,
+            chain: '-3',
+            errorName: 'TonConnectError',
+            errorMessage: 'refused for 0:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef '
+                + 'memo baziche-ABCDEFGHJKLM via https://example.com/tonconnect-manifest.json '
+                + '0QAfQNqu0GaXtSAmoEprbfjFqmouUzKz7cN6ky2vCsU9sozY'
+        });
+        expect(lines).toHaveLength(1);
+        expect(lines[0]?.event).toBe('gram client diagnostic');
+        expect(lines[0]?.level).toBe('warn');
+        expect(lines[0]?.fields).toMatchObject({
+            flow: 'deposit', stage: 'send-failed', connected: true, chain: '-3',
+            errorName: 'TonConnectError'
+        });
+        const message = String(lines[0]?.fields.errorMessage);
+        expect(message).toContain('[redacted]');
+        expect(message).not.toContain('baziche-');
+        expect(message).not.toContain('example.com');
+        expect(message).not.toContain('0QAfQN');
+        expect(message.length).toBeLessThanOrEqual(200);
+    });
+
+    it('says a plain stage at info with no error fields', () =>
+    {
+        const lines: { event: string; fields: Record<string, unknown>; level?: string }[] = [];
+        const { db } = fakeDb();
+        const gram = createGramService(db, {
+            origin: `https://${ DOMAIN }`,
+            network: 'testnet',
+            houseWallet: '',
+            apiUrl: '',
+            note: (event, fields, level) => lines.push({ event, fields, level })
+        }, noTgKey);
+        gram.noteClientDiagnostic({ flow: 'deposit', stage: 'click' });
+        expect(lines).toEqual([{
+            event: 'gram client diagnostic',
+            fields: { flow: 'deposit', stage: 'click' },
+            level: 'info'
+        }]);
+    });
+});
