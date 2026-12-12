@@ -266,6 +266,8 @@ import {
     sessionState,
     signOutResult,
     telegramSignIn,
+    telegramLaunchDiagnostic,
+    telegramDiagnosticAck,
     socialGraph,
     suggestionList,
     walletSignIn,
@@ -465,6 +467,22 @@ export function buildApi(ports: Ports)
                     return reply(200, { account: asSignedIn(established.account, true), token: established.token }, {
                         'set-cookie': sessionCookie(established.token, ports.identity.secureCookies)
                     });
+                }
+            ),
+
+            /**
+             * The launch diagnostic beacon: booleans and parameter names, logged and
+             * forgotten. Unauthenticated because the launch it describes may have no
+             * session - that is the point - and metered with the sign-in routes so the
+             * log line cannot be bought in bulk.
+             */
+            telegramDiagnostic: routes.post(
+                '/telegram-diagnostic',
+                { input: telegramLaunchDiagnostic, output: telegramDiagnosticAck },
+                (context) =>
+                {
+                    ports.identity.noteTelegramLaunch(context.input);
+                    return {};
                 }
             ),
 

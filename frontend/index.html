@@ -29,6 +29,80 @@
         <link rel="stylesheet" href="/src/styles.css"/>
 
         <script>
+            // A Telegram Mini App launch writes its signed initData into this address and
+            // nowhere else, and anything that runs before it is read - the bridge script
+            // below, the router, a guard redirect - can replace that address. Capture it
+            // here, before any of them, into the tab storage session-token.ts reads
+            // ('nura.telegram-init-data'), with the launch parameter NAMES beside it
+            // ('nura.telegram-launch-params') for the diagnostic beacon. Names only in
+            // that second key, never values.
+            (function ()
+            {
+                var NAMES = ['tgWebAppData', 'tgWebAppVersion', 'tgWebAppPlatform',
+                    'tgWebAppThemeParams', 'tgWebAppStartParam', 'tgWebAppShowSettings',
+                    'tgWebAppBotInline', 'tgWebAppFullscreen'];
+
+                function namesIn(part)
+                {
+                    var found = [];
+                    var segments = part.split(/[?&#]/);
+                    for (var index = 0; index < segments.length; index += 1)
+                    {
+                        var at = segments[index].indexOf('=');
+                        if (at <= 0)
+                        {
+                            continue;
+                        }
+                        var raw = segments[index].slice(0, at);
+                        var name = NAMES.indexOf(raw) === -1 ? 'other' : raw;
+                        if (found.indexOf(name) === -1 && found.length < 12)
+                        {
+                            found.push(name);
+                        }
+                    }
+                    return found;
+                }
+
+                function dataIn(part)
+                {
+                    var at = part.indexOf('tgWebAppData=');
+                    if (at === -1 || (at > 0 && '?&#'.indexOf(part[at - 1]) === -1))
+                    {
+                        return null;
+                    }
+                    try
+                    {
+                        return new URLSearchParams(part.slice(at)).get('tgWebAppData');
+                    }
+                    catch (error)
+                    {
+                        return null;
+                    }
+                }
+
+                try
+                {
+                    var data = dataIn(window.location.hash) || dataIn(window.location.search);
+                    if (data)
+                    {
+                        sessionStorage.setItem('nura.telegram-init-data', data);
+                    }
+                    sessionStorage.setItem('nura.telegram-launch-params', JSON.stringify({
+                        hash: namesIn(window.location.hash),
+                        search: namesIn(window.location.search)
+                    }));
+                }
+                catch (error)
+                {
+                    // Storage refused: the address itself still carries the launch, and
+                    // the entry module captures it from there.
+                }
+            })();
+        </script>
+        <!-- Telegram's bridge: defines Telegram.WebApp (initData, platform, version) for a
+             Mini App launch. No CSP on these pages blocks it - headersFor sets none. -->
+        <script src="https://telegram.org/js/telegram-web-app.js"></script>
+        <script>
             (function ()
             {
                 var LOCALES = ['en', 'fa'];

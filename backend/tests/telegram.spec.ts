@@ -2,7 +2,12 @@ import { createHmac } from 'node:crypto';
 
 import { describe, expect, it } from 'vitest';
 
+import type { DataSource } from 'typeorm';
+
+import { buildApp } from '../src/app.ts';
 import { verifyTelegramInitData } from '../src/domains/identity/telegram.ts';
+import type { ServerConfig } from '../src/env.ts';
+import type { Ports } from '../src/ports.ts';
 import { readSessionToken } from '../src/http/auth.ts';
 import { parseClientFrame } from '../src/realtime/frames.ts';
 
@@ -103,5 +108,60 @@ describe('the bearer way in', () =>
         expect(parseClientFrame(JSON.stringify({ v: 1, t: 'auth', token }))).toEqual({ t: 'auth', token });
         expect(parseClientFrame(JSON.stringify({ v: 1, t: 'auth', token: 'short' }))).toBeNull();
         expect(parseClientFrame(JSON.stringify({ v: 1, t: 'auth', token, extra: 1 }))).toBeNull();
+    });
+});
+
+describe('the telegram launch diagnostic beacon', () =>
+{
+    const silent = {
+        info: () => undefined, warn: () => undefined, error: () => undefined,
+        debug: () => undefined, trace: () => undefined, fatal: () => undefined,
+        child: () => silent
+    } as unknown as Parameters<typeof buildApp>[0]['log'];
+    const config = {
+        port: 0, env: 'test', databaseUrl: '', databasePoolMax: 1,
+        origin: 'http://localhost:3100', chainId: '', rpcUrl: '', servePages: false
+    } as unknown as ServerConfig;
+
+    const post = (told: unknown[], body: unknown) => buildApp({
+        db: { isInitialized: true, query: () => Promise.resolve([]) } as unknown as DataSource,
+        config,
+        log: silent,
+        ports: { identity: { noteTelegramLaunch: (diagnostic: unknown) => told.push(diagnostic) } } as unknown as Ports
+    }).handle(new Request('http://local/api/auth/telegram-diagnostic', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'http://localhost:3100' },
+        body: JSON.stringify(body)
+    }));
+
+    it('logs names and booleans whole, and answers an empty ack', async () =>
+    {
+        const told: unknown[] = [];
+        const diagnostic = {
+            hasBridge: true, hasInitData: false, exchangeAttempted: false,
+            hashParams: ['tgWebAppVersion', 'tgWebAppPlatform'], searchParams: [],
+            platform: 'android', version: '8.0'
+        };
+        const response = await post(told, diagnostic);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({});
+        expect(told).toEqual([diagnostic]);
+    });
+
+    it('refuses a value smuggled into a name, platform or version field', async () =>
+    {
+        const told: unknown[] = [];
+        for (const body of [
+            { hasBridge: true, hasInitData: false, exchangeAttempted: false,
+                hashParams: ['tgWebAppData=secret'], searchParams: [] },
+            { hasBridge: true, hasInitData: false, exchangeAttempted: false,
+                hashParams: [], searchParams: [], platform: 'android; secret' },
+            { hasBridge: true, hasInitData: false, exchangeAttempted: false,
+                hashParams: [], searchParams: [], version: '8.0 secret' }
+        ])
+        {
+            expect((await post(told, body)).status).toBeGreaterThanOrEqual(400);
+        }
+        expect(told).toEqual([]);
     });
 });

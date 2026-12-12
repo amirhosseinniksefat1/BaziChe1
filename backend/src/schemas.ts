@@ -386,6 +386,35 @@ export const telegramSignIn = object({
     initData: string({ max: 8192 })
 });
 
+/**
+ * What a Mini App launch looked like from inside the page, for the server log alone.
+ *
+ * Booleans, parameter NAMES and two short enums - never a value: no initData, no hash, no
+ * user id, no token crosses this route. It exists because a launch that never reaches the
+ * sign-in route leaves no trace at all, and "no telegram line in the log" cannot tell a
+ * launch with no user data from a page that never ran the new bundle. The name and platform
+ * vocabularies are closed so the log line cannot be made to say anything else.
+ */
+const telegramParamName = enumOf([
+    'tgWebAppData', 'tgWebAppVersion', 'tgWebAppPlatform', 'tgWebAppThemeParams',
+    'tgWebAppStartParam', 'tgWebAppShowSettings', 'tgWebAppBotInline', 'tgWebAppFullscreen',
+    'other'
+]);
+
+export const telegramLaunchDiagnostic = object({
+    hasBridge: boolean(),
+    hasInitData: boolean(),
+    exchangeAttempted: boolean(),
+    hashParams: array(telegramParamName, { max: 12 }),
+    searchParams: array(telegramParamName, { max: 12 }),
+    platform: enumOf(['android', 'ios', 'macos', 'tdesktop', 'web', 'weba', 'webk', 'unknown']).optional(),
+    version: string({ max: 16, pattern: /^[0-9]+(\.[0-9]+)*$/ }).optional()
+});
+
+export type TelegramLaunchDiagnostic = Infer<typeof telegramLaunchDiagnostic>;
+
+export const telegramDiagnosticAck = object({});
+
 export const walletSignIn = object({
     address: string(),
     nonce: string(),

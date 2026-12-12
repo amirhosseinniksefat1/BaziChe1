@@ -79,7 +79,7 @@ export const SIGN_IN_LEAST = 10;
 
 export function isSignIn(pathname: string)
 {
-    return pathname === '/api/auth/challenge' || pathname === '/api/auth/wallet' || pathname === '/api/auth/telegram';
+    return pathname === '/api/auth/challenge' || pathname === '/api/auth/wallet' || pathname === '/api/auth/telegram' || pathname === '/api/auth/telegram-diagnostic';
 }
 
 export function signInLimit(apiLimit: number)

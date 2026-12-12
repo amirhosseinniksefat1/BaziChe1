@@ -427,6 +427,28 @@ export function createIdentityService(db: DataSource, config: IdentityConfig)
             return { token, principal: principalOf(user, sessionId, true), created };
         },
 
+        /**
+         * One line saying what a Mini App launch looked like from inside the page.
+         *
+         * The schema has already closed every field to booleans, parameter names and short
+         * enums, so this can log the diagnostic whole: there is no value in it to leak. A
+         * launch with no initData is the interesting one - it is a launch that can never
+         * sign in - so it is said at warn, where the sign-in refusals are.
+         */
+        noteTelegramLaunch(diagnostic: {
+            hasBridge: boolean;
+            hasInitData: boolean;
+            exchangeAttempted: boolean;
+            hashParams: string[];
+            searchParams: string[];
+            platform?: string | undefined;
+            version?: string | undefined;
+        })
+        {
+            config.note?.('telegram launch diagnostic', { ...diagnostic },
+                diagnostic.hasInitData ? 'info' : 'warn');
+        },
+
         /** Every live session id for an account, so the gateway can close each one by code. */
         /**
          * Which of these sessions are still usable, in ONE query.

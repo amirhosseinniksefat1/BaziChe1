@@ -115,7 +115,8 @@ import type {
     RewardQuestClaim,
     RewardClaimAll,
     RewardActivity,
-    RewardWithdraw
+    RewardWithdraw,
+    TelegramLaunchDiagnostic
 } from './schemas.ts';
 import type { Infer } from '@azerothjs/schema';
 import type { tournamentCreateInput, tournamentList, tournamentsQuery, AdminRate, adminRateInput, AdminTournament, AdminTournaments, TournamentDetail, adminTournamentRemove, adminTournamentSwitch, adminTournamentTime, adminTournamentsQuery, adminMinterInput, adminMinterSentInput, adminCampaignInput, adminCampaignMove, adminCampaignsQuery, adminRewardDecision, adminRewardsQuery, adminCheckClose, adminChecksQuery, adminClearInput, adminGameInput, adminLiftInput, adminNoticeEnd, adminNoticeInput, adminSeasonStart, adminMatchesQuery, adminLiveQuery, adminTablesQuery, adminNoteInput, adminPeopleQuery, adminReportsQuery, adminReviewInput, adminGiveInput, adminTakeInput, adminShopFeatureInput, adminShopItemInput, adminShopRepriceInput, adminShopOrdersQuery, adminShopRefundInput, adminSignOutInput, adminMinorInput, adminSuspendInput, adminVoidInput, adminCloseInput, matchEvent, shopBalance, shopEarnings, shopOrders, staffInput, staffLogQuery } from './schemas.ts';
@@ -195,6 +196,9 @@ export interface IdentityPort
     }): Promise<Established>;
 
     signInWithTelegram(input: { initData: string; userAgent: string }): Promise<Established>;
+
+    /** Writes one launch-diagnostic line to the server log. Names and booleans only. */
+    noteTelegramLaunch(diagnostic: TelegramLaunchDiagnostic): void;
 
     signOut(sessionId: string): Promise<void>;
     signOutEverywhere(userId: string): Promise<number>;

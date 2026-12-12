@@ -2612,6 +2612,11 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
                 return { token: result.token, account: present(row!) };
             },
 
+            noteTelegramLaunch(diagnostic)
+            {
+                identity.noteTelegramLaunch(diagnostic);
+            },
+
             async signOut(sessionId)
             {
                 await identity.signOut(sessionId);

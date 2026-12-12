@@ -2,9 +2,12 @@ import { describe, it, expect, beforeEach } from 'vitest';
 
 import {
     captureTelegramInitData,
+    describeTelegramLaunch,
     extractTelegramInitData,
+    looksLikeTelegramLaunch,
     noteTelegramSignOut,
-    telegramInitData
+    telegramInitData,
+    telegramParamNames
 } from '../src/lib/session-token.ts';
 
 const now = Math.floor(Date.now() / 1000);
@@ -79,5 +82,49 @@ describe('keeping the launch for the tab', () =>
         const reopened = launch('reopened');
         window.history.replaceState(null, '', `/#${ carried(reopened) }`);
         expect(telegramInitData()).toBe(reopened);
+    });
+});
+
+describe('describing a launch for the diagnostic beacon', () =>
+{
+    it('names parameters without their values, and buckets strangers as other', () =>
+    {
+        expect(telegramParamNames('#tgWebAppVersion=8.0&tgWebAppData=secret&next=/app'))
+            .toEqual(['tgWebAppVersion', 'tgWebAppData', 'other']);
+        expect(telegramParamNames('#/app')).toEqual([]);
+    });
+
+    it('tells a bridge with no user data from no launch at all', () =>
+    {
+        const empty = describeTelegramLaunch({
+            bridge: { initData: '', platform: 'android', version: '8.0' },
+            hash: '#tgWebAppVersion=8.0&tgWebAppPlatform=android'
+        });
+        expect(empty).toEqual({
+            hasBridge: true,
+            hasInitData: false,
+            hashParams: ['tgWebAppVersion', 'tgWebAppPlatform'],
+            searchParams: [],
+            platform: 'android',
+            version: '8.0'
+        });
+        expect(looksLikeTelegramLaunch(empty)).toBe(true);
+
+        const none = describeTelegramLaunch({ hash: '#/app', search: '?next=/app' });
+        expect(none.hasBridge).toBe(false);
+        expect(looksLikeTelegramLaunch(none)).toBe(false);
+    });
+
+    it('closes platform and version to what may be logged', () =>
+    {
+        const described = describeTelegramLaunch({
+            bridge: { initData: launch('diag'), platform: 'not a platform', version: '8.0; rm' },
+            capturedNames: { hash: ['tgWebAppData', 'injected-name'], search: 'nope' }
+        });
+        expect(described.hasInitData).toBe(true);
+        expect(described.platform).toBe('unknown');
+        expect(described.version).toBeUndefined();
+        expect(described.hashParams).toEqual(['tgWebAppData']);
+        expect(described.searchParams).toEqual([]);
     });
 });

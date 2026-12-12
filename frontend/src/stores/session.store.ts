@@ -6,7 +6,7 @@ import { keyStore } from '../lib/device-keys.ts';
 import { forgetEpochKeys } from '../lib/epoch-keys.ts';
 import { disownKeys, keysOwner, ownKeys } from '../lib/key-owner.ts';
 import { setHeldUp } from '../lib/held-up.ts';
-import { forgetSessionToken, keepSessionToken, keepTelegramAccountId, noteTelegramSignOut, telegramAccountId, telegramInitData } from '../lib/session-token.ts';
+import { forgetSessionToken, keepSessionToken, keepTelegramAccountId, looksLikeTelegramLaunch, noteTelegramSignOut, telegramAccountId, telegramInitData, telegramLaunchDiagnostic } from '../lib/session-token.ts';
 import { runtime } from '../lib/runtime.ts';
 import { forgetSigners } from '../lib/sealing.ts';
 import { forgetArchive } from '../services/chat.source.ts';
@@ -109,6 +109,7 @@ export const useSession = createStore((): SessionApi =>
     const [account, setAccount] = createSignal<Account | null>(null);
 
     let settled: Promise<void> | null = null;
+    let launchReported = false;
 
     const refused = (error: unknown) => error instanceof ApiError && error.status < 500 && error.status !== 429;
 
@@ -138,6 +139,20 @@ export const useSession = createStore((): SessionApi =>
                 const exchange = initData !== null
                     && (state.account == null
                         || (state.account.guest === true && state.account.id !== telegramAccountId()));
+
+                // One diagnostic line per launch, said to the server log: a Mini App that
+                // never exchanges - no initData, or a session it will not hijack - otherwise
+                // leaves no trace there at all, and its absence was indistinguishable from
+                // the page never having run. Names and booleans only; the schema closes
+                // every field. Outside Telegram nothing is sent.
+                const launch = telegramLaunchDiagnostic();
+                if (!launchReported && looksLikeTelegramLaunch(launch))
+                {
+                    launchReported = true;
+                    void client.auth.telegramDiagnostic({
+                        input: { ...launch, hasInitData: initData !== null, exchangeAttempted: exchange }
+                    }).catch(() => undefined);
+                }
                 if (initData !== null && exchange)
                 {
                     const established = await client.auth.telegram({ input: { initData } })
