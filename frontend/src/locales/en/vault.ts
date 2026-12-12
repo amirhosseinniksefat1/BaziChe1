@@ -133,5 +133,6 @@ export const vault = {
     'gram.depositFailed': 'That deposit was not sent. Try again.',
     'gram.wrongWallet': 'That is not the wallet linked to this account. Switch to the linked wallet and try again.',
     'gram.depositTooSmall': 'That amount is below the minimum deposit.',
+    'gram.loadFailed': 'Your Gram balance could not be loaded.',
     'gram.depositUnavailable': 'Deposits are not open yet.'
 };

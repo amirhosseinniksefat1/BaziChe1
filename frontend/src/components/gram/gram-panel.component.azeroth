@@ -7,7 +7,7 @@ import IconButton from '../ui/icon-button.component.azeroth';
 import Input from '../ui/input.component.azeroth';
 import Panel from '../ui/panel.component.azeroth';
 import Skeleton from '../ui/skeleton.component.azeroth';
-import { beginCell } from '@ton/core';
+import { memoPayload } from '../../lib/gram-memo.ts';
 import type { TonConnectUI } from '@tonconnect/ui';
 
 /**
@@ -175,6 +175,8 @@ export default component GramPanel(props: { class?: string })
 
     state loading = true;
 
+    state failed = false;
+
     state connecting = false;
 
     state deposit: GramDepositInfo | null = null;
@@ -211,9 +213,12 @@ export default component GramPanel(props: { class?: string })
         ? ''
         : `${ deposit.houseWallet.slice(0, 6) }…${ deposit.houseWallet.slice(-4) }`;
 
-    mount
+    let live = true;
+
+    const load = () =>
     {
-        let live = true;
+        loading = true;
+        failed = false;
         void client.gram.state().then((state) =>
         {
             if (live)
@@ -236,8 +241,14 @@ export default component GramPanel(props: { class?: string })
             if (live)
             {
                 loading = false;
+                failed = true;
             }
         });
+    };
+
+    mount
+    {
+        load();
         return () =>
         {
             live = false;
@@ -310,7 +321,7 @@ export default component GramPanel(props: { class?: string })
             }
             // The memo as a text comment: opcode 0, then the string. It is how the
             // server knows whose balance this transfer credits.
-            const payload = beginCell().storeUint(0, 32).storeStringTail(deposit.memo).endCell().toBoc().toString('base64');
+            const payload = memoPayload(deposit.memo);
             reportStage('deposit', 'send-started', { connected: true, chain });
             await ui.sendTransaction({
                 validUntil: Math.floor(Date.now() / 1000) + 300,
@@ -462,6 +473,13 @@ export default component GramPanel(props: { class?: string })
 
         <Show when={ loading }>
             <Skeleton lines={ 2 } class="rounded-panel border border-line bg-field p-4" />
+        </Show>
+
+        <Show when={ !loading && failed }>
+            <p class="text-ui-sm text-muted">{ locale.t('gram.loadFailed') }</p>
+            <Button variant="ghost" class="self-start" onClick={ () => load() }>
+                { locale.t('common.retry') }
+            </Button>
         </Show>
 
         <Show when={ !loading && held !== null }>

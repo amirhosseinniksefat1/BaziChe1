@@ -136,5 +136,6 @@ export const vault: Pick<Dictionary, keyof typeof reference> = {
     'gram.depositFailed': 'اون واریز فرستاده نشد. دوباره امتحان کن.',
     'gram.wrongWallet': 'این کیف پولی نیست که به حسابت وصل شده. برو روی کیف پول وصل‌شده و دوباره امتحان کن.',
     'gram.depositTooSmall': 'اون مبلغ از حداقل واریز کمتره.',
+    'gram.loadFailed': 'موجودی گرم لود نشد.',
     'gram.depositUnavailable': 'واریز هنوز باز نشده.'
 };

@@ -1,24 +1,69 @@
 import { Dynamic, type MountNode } from 'azerothjs';
 
-type Panel = (props: { class?: string }) => MountNode;
+import Button from '../ui/button.component.azeroth';
+import Panel from '../ui/panel.component.azeroth';
+import Skeleton from '../ui/skeleton.component.azeroth';
+import { useLocale } from '../../stores/locale.store.ts';
 
-/** The wallet page's Gram panel, fetched after the page is drawn, TON Connect kit and all. */
+type PanelComponent = (props: { class?: string }) => MountNode;
+
+/**
+ * The Gram panel, fetched after the page is drawn, TON Connect kit and all.
+ *
+ * A failed fetch must never be silent: this panel is the player's money, and
+ * a chunk that throws at evaluation time once made it vanish from the profile
+ * with no trace. While it loads there is a skeleton in its place; if it
+ * cannot load, the panel's own frame stays with a retry.
+ */
 export default component LazyGramPanel(props: { class?: string })
 {
-    let Panel: Panel | null = null;
+    const locale = useLocale();
+
+    let LoadedPanel: PanelComponent | null = null;
 
     state loaded = false;
 
-    mount
+    state failed = false;
+
+    const load = () =>
     {
+        failed = false;
         void import('./gram-panel.component.azeroth').then((module) =>
         {
-            Panel = module.default as Panel;
+            LoadedPanel = module.default as PanelComponent;
             loaded = true;
-        }, () => undefined);
+        }, () =>
+        {
+            failed = true;
+        });
+    };
+
+    mount
+    {
+        load();
     }
 
-    <Show when={ loaded }>
-        { () => <Dynamic component={ Panel! } props={ () => ({ class: props.class }) } /> }
+    <Show
+        when={ loaded }
+        fallback={
+            <Panel section stack="md" labelledBy="gram-title" class={ props.class }>
+                <h2 id="gram-title" class="text-ui-lg font-semibold text-text">{ locale.t('gram.title') }</h2>
+                <Show
+                    when={ failed }
+                    fallback={ <Skeleton lines={ 2 } class="rounded-panel border border-line bg-field p-4" /> }
+                >
+                    { () =>
+                        <span class="contents">
+                            <p class="text-ui-sm text-muted">{ locale.t('gram.loadFailed') }</p>
+                            <Button variant="ghost" class="self-start" onClick={ () => load() }>
+                                { locale.t('common.retry') }
+                            </Button>
+                        </span>
+                    }
+                </Show>
+            </Panel>
+        }
+    >
+        { () => <Dynamic component={ LoadedPanel! } props={ () => ({ class: props.class }) } /> }
     </Show>
 }
