@@ -10,6 +10,7 @@ import Icon from '../icons/icon.component.azeroth';
 import '../locales/app-catalogue.ts';
 import type { MessageKey } from '../locales/en.ts';
 import { safeNext } from '../lib/guards.ts';
+import { dismissTelegramSplash } from '../lib/session-token.ts';
 import { useAccount } from '../stores/account.store.ts';
 import { useLocale } from '../stores/locale.store.ts';
 import { useWallet } from '../stores/wallet.store.ts';
@@ -32,6 +33,10 @@ export default component SignInPage()
 
     mount
     {
+        // A launch whose exchange was refused settles here; the splash index.html put
+        // over it comes down and this page is what the person gets. No-op otherwise.
+        dismissTelegramSplash();
+
         return wallet.start();
     }
 

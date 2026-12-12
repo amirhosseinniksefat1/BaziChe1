@@ -55,13 +55,35 @@ export default component PublicShell(props: { children?: MountNode })
 
         if (telegramLaunch)
         {
-            void import('../../stores/session.store.ts').then(async ({ useSession }) =>
+            // The splash index.html put over this launch stays up while the session
+            // settles, so the landing page under it is never seen: a signed-in launch
+            // navigates to the lobby and the app shell takes the splash down there, a
+            // refused one takes it down here and the landing page is what remains. A
+            // chunk that never arrives leaves the splash to its inline safety timeout.
+            void Promise.all([
+                import('../../stores/session.store.ts'),
+                import('../../lib/session-token.ts')
+            ]).then(async ([{ useSession }, { dismissTelegramSplash }]) =>
             {
-                await useSession().ready();
-                if (useSession().signedIn())
+                try
                 {
-                    navigate('/app');
+                    await useSession().ready();
+                    if (useSession().signedIn())
+                    {
+                        navigate('/app');
+                    }
+                    else
+                    {
+                        dismissTelegramSplash();
+                    }
                 }
+                catch
+                {
+                    dismissTelegramSplash();
+                }
+            }).catch(() =>
+            {
+                document.documentElement.classList.remove('tg-launch');
             });
         }
     }

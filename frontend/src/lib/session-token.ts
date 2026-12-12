@@ -227,3 +227,77 @@ export function telegramLaunchDiagnostic(): TelegramLaunchDiagnostic
         cachedInitData: tab.read(INIT_DATA_KEY)
     });
 }
+
+/**
+ * Takes the launch splash down. The splash itself is inline in index.html - it has to be
+ * up before first paint, ahead of every bundle - and the inline capture script leaves
+ * `__bazicheDismissSplash` behind for this. The direct DOM fallback covers a page whose
+ * inline script somehow did not run. Idempotent, and a no-op outside a launch, where the
+ * class was never set: the landing shell calls it when sign-in is refused, the app shell
+ * when a signed-in launch arrives, the sign-in page when it is the page that settles.
+ */
+export function dismissTelegramSplash(): void
+{
+    if (typeof window === 'undefined')
+    {
+        return;
+    }
+
+    try
+    {
+        const dismiss = (window as { __bazicheDismissSplash?: unknown }).__bazicheDismissSplash;
+        if (typeof dismiss === 'function')
+        {
+            (dismiss as () => void)();
+            return;
+        }
+    }
+    catch
+    {
+        // Fall through to taking it down directly.
+    }
+
+    document.documentElement.classList.remove('tg-launch');
+    document.getElementById('tg-splash')?.remove();
+}
+
+/**
+ * Tells Telegram the Mini App is up and asks for the full height. Guarded to a page that
+ * actually carries a launch: the bridge script defines Telegram.WebApp in every browser,
+ * and expand() in an ordinary embedded frame is not ours to ask for. Best-effort - an old
+ * client without either method still gets its sign-in.
+ */
+export function readyTelegramWebApp(): void
+{
+    if (typeof window === 'undefined')
+    {
+        return;
+    }
+
+    const launched = telegramInitData() !== null
+        || window.location.hash.includes('tgWebApp')
+        || window.location.search.includes('tgWebApp');
+    if (!launched)
+    {
+        return;
+    }
+
+    try
+    {
+        const webApp = (window as {
+            Telegram?: { WebApp?: { ready?: unknown; expand?: unknown } };
+        }).Telegram?.WebApp;
+        if (typeof webApp?.ready === 'function')
+        {
+            (webApp.ready as () => void).call(webApp);
+        }
+        if (typeof webApp?.expand === 'function')
+        {
+            (webApp.expand as () => void).call(webApp);
+        }
+    }
+    catch
+    {
+        // The launch goes on without it.
+    }
+}

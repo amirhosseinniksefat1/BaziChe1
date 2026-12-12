@@ -24,6 +24,7 @@ import { useOverlay } from '../../stores/overlay.store.ts';
 import { useNotifications } from '../../stores/notifications.store.ts';
 import { useRealtime } from '../../stores/realtime.store.ts';
 import { useSession } from '../../stores/session.store.ts';
+import { dismissTelegramSplash } from '../../lib/session-token.ts';
 import { useSettings } from '../../stores/settings.store.ts';
 import { useSocial } from '../../stores/social.store.ts';
 import { useWallet } from '../../stores/wallet.store.ts';
@@ -91,6 +92,11 @@ export default component AppShell(props: { children?: MountNode })
 
     mount
     {
+        // A Telegram launch sat on the index.html splash through sign-in and the
+        // navigation here; the lobby is what it was covering for, so it comes down now.
+        // A no-op on every other arrival, where the splash was never shown.
+        dismissTelegramSplash();
+
         shell.resetDepth();
         const stops = [
             useToasts().start(),

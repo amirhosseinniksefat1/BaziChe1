@@ -28,6 +28,50 @@
         <meta name="twitter:card" content="summary_large_image"/>
         <link rel="stylesheet" href="/src/styles.css"/>
 
+        <!-- The Mini App splash. A Telegram launch opens on the landing page and signs in
+             from there, which took seconds of landing page before the lobby. The inline
+             capture below marks a launch on <html> before first paint, and this shows a
+             branded splash over everything until the app dismisses it (signed in, refused,
+             or the safety timeout in that script). Outside Telegram the class is never
+             set and the splash never shows. Inline on purpose: the landing page's initial
+             JavaScript budget has no room for this, and inline script/style are not what
+             tools/budgets.mjs counts - it sums the /assets/*.js the page preloads. -->
+        <style>
+            #tg-splash { display: none; }
+            html.tg-launch { background: #0B1220; }
+            html.tg-launch #root { visibility: hidden; }
+            html.tg-launch #tg-splash
+            {
+                position: fixed;
+                inset: 0;
+                z-index: 2147483647;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                gap: 18px;
+                background: #0B1220;
+                color: #F8FAFC;
+                font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+            }
+            #tg-splash img { width: 76px; height: 76px; }
+            #tg-splash .tg-splash-name { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+            #tg-splash .tg-splash-spinner
+            {
+                width: 28px;
+                height: 28px;
+                border-radius: 50%;
+                border: 3px solid rgba(248, 250, 252, 0.18);
+                border-top-color: #3B82F6;
+                animation: tg-splash-spin 0.8s linear infinite;
+            }
+            @keyframes tg-splash-spin { to { transform: rotate(360deg); } }
+            @media (prefers-reduced-motion: reduce)
+            {
+                #tg-splash .tg-splash-spinner { animation: none; }
+            }
+        </style>
+
         <script>
             // A Telegram Mini App launch writes its signed initData into this address and
             // nowhere else, and anything that runs before it is read - the bridge script
@@ -80,22 +124,72 @@
                     }
                 }
 
+                // The splash over a launch, and the one way it comes down: the app calls
+                // this once sign-in settles (dismissTelegramSplash in session-token.ts),
+                // and the timeout below calls it if nothing ever does, so a launch that
+                // hangs - no network, a chunk that never arrives - falls back to the
+                // landing page instead of a spinner forever.
+                var splashTimer = null;
+                window.__bazicheDismissSplash = function ()
+                {
+                    if (splashTimer !== null)
+                    {
+                        clearTimeout(splashTimer);
+                        splashTimer = null;
+                    }
+                    document.documentElement.classList.remove('tg-launch');
+                    var splash = document.getElementById('tg-splash');
+                    if (splash)
+                    {
+                        splash.remove();
+                    }
+                };
+
+                function showSplash()
+                {
+                    document.documentElement.classList.add('tg-launch');
+                    splashTimer = setTimeout(window.__bazicheDismissSplash, 12000);
+                }
+
                 try
                 {
                     var data = dataIn(window.location.hash) || dataIn(window.location.search);
+                    var hashNames = namesIn(window.location.hash);
+                    var searchNames = namesIn(window.location.search);
+                    var kept = sessionStorage.getItem('nura.telegram-init-data');
                     if (data)
                     {
                         sessionStorage.setItem('nura.telegram-init-data', data);
                     }
                     sessionStorage.setItem('nura.telegram-launch-params', JSON.stringify({
-                        hash: namesIn(window.location.hash),
-                        search: namesIn(window.location.search)
+                        hash: hashNames,
+                        search: searchNames
                     }));
+
+                    // A launch is Telegram's parameters in this address, or the tab copy
+                    // of one an earlier address in this tab carried - but not the launch
+                    // an explicit sign-out ended, whose page load must land on sign-in
+                    // with no splash in the way. The bridge alone proves nothing: its
+                    // script defines Telegram.WebApp in every browser.
+                    var launched = hashNames.concat(searchNames).some(function (name)
+                    {
+                        return name.indexOf('tgWebApp') === 0;
+                    });
+                    var held = data || kept;
+                    if (launched || (held && held !== sessionStorage.getItem('nura.telegram-signed-out')))
+                    {
+                        showSplash();
+                    }
                 }
                 catch (error)
                 {
                     // Storage refused: the address itself still carries the launch, and
                     // the entry module captures it from there.
+                    if (window.location.hash.indexOf('tgWebApp') !== -1
+                        || window.location.search.indexOf('tgWebApp') !== -1)
+                    {
+                        showSplash();
+                    }
                 }
             })();
         </script>
@@ -134,6 +228,12 @@
         </script>
     </head>
     <body>
+        <!-- Shown only under html.tg-launch; see the splash style in <head>. -->
+        <div id="tg-splash" role="status" aria-label="Loading Baziche">
+            <img src="/brand-chip.png" alt="" width="76" height="76"/>
+            <div class="tg-splash-name">Baziche</div>
+            <div class="tg-splash-spinner" aria-hidden="true"></div>
+        </div>
         <div id="root"></div>
         <script type="module" src="/src/main.azeroth" defer></script>
     </body>

@@ -6,7 +6,7 @@ import { keyStore } from '../lib/device-keys.ts';
 import { forgetEpochKeys } from '../lib/epoch-keys.ts';
 import { disownKeys, keysOwner, ownKeys } from '../lib/key-owner.ts';
 import { setHeldUp } from '../lib/held-up.ts';
-import { forgetSessionToken, keepSessionToken, keepTelegramAccountId, looksLikeTelegramLaunch, noteTelegramSignOut, telegramAccountId, telegramInitData, telegramLaunchDiagnostic } from '../lib/session-token.ts';
+import { forgetSessionToken, keepSessionToken, keepTelegramAccountId, looksLikeTelegramLaunch, noteTelegramSignOut, readyTelegramWebApp, telegramAccountId, telegramInitData, telegramLaunchDiagnostic } from '../lib/session-token.ts';
 import { runtime } from '../lib/runtime.ts';
 import { forgetSigners } from '../lib/sealing.ts';
 import { forgetArchive } from '../services/chat.source.ts';
@@ -115,6 +115,10 @@ export const useSession = createStore((): SessionApi =>
 
     const load = async () =>
     {
+        // A Mini App launch is sitting on the splash from index.html while this runs;
+        // tell Telegram the app is up and take the full height before the exchange.
+        readyTelegramWebApp();
+
         for (let wait = ASK_AGAIN_MS; ; wait = Math.min(wait * 2, ASK_AGAIN_MAX_MS))
         {
             try

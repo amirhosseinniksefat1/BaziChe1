@@ -3,9 +3,11 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
     captureTelegramInitData,
     describeTelegramLaunch,
+    dismissTelegramSplash,
     extractTelegramInitData,
     looksLikeTelegramLaunch,
     noteTelegramSignOut,
+    readyTelegramWebApp,
     telegramInitData,
     telegramParamNames
 } from '../src/lib/session-token.ts';
@@ -126,5 +128,64 @@ describe('describing a launch for the diagnostic beacon', () =>
         expect(described.version).toBeUndefined();
         expect(described.hashParams).toEqual(['tgWebAppData']);
         expect(described.searchParams).toEqual([]);
+    });
+});
+
+describe('the launch splash', () =>
+{
+    beforeEach(() =>
+    {
+        sessionStorage.clear();
+        localStorage.clear();
+        window.history.replaceState(null, '', '/');
+        document.documentElement.classList.remove('tg-launch');
+        document.getElementById('tg-splash')?.remove();
+        delete (window as { __bazicheDismissSplash?: unknown }).__bazicheDismissSplash;
+        delete (window as { Telegram?: unknown }).Telegram;
+    });
+
+    it('comes down through the inline dismissal index.html left behind', () =>
+    {
+        let dismissed = 0;
+        (window as { __bazicheDismissSplash?: () => void }).__bazicheDismissSplash = () =>
+        {
+            dismissed += 1;
+        };
+
+        dismissTelegramSplash();
+        expect(dismissed).toBe(1);
+    });
+
+    it('comes down directly when the inline script never ran, and twice is fine', () =>
+    {
+        document.documentElement.classList.add('tg-launch');
+        const splash = document.createElement('div');
+        splash.id = 'tg-splash';
+        document.body.append(splash);
+
+        dismissTelegramSplash();
+        dismissTelegramSplash();
+
+        expect(document.documentElement.classList.contains('tg-launch')).toBe(false);
+        expect(document.getElementById('tg-splash')).toBeNull();
+    });
+
+    it('announces ready and expands only for a page carrying a launch', () =>
+    {
+        const calls: string[] = [];
+        (window as { Telegram?: unknown }).Telegram = {
+            WebApp: {
+                ready: () => calls.push('ready'),
+                expand: () => calls.push('expand')
+            }
+        };
+
+        // The bridge alone is every browser; without launch data nothing is asked.
+        readyTelegramWebApp();
+        expect(calls).toEqual([]);
+
+        window.history.replaceState(null, '', `/#${ carried(launch('splash')) }`);
+        readyTelegramWebApp();
+        expect(calls).toEqual(['ready', 'expand']);
     });
 });
