@@ -3,7 +3,6 @@ import { Dynamic, type MountNode, Outlet, useNavigate } from 'azerothjs';
 import { looksLikeTelegramLaunch, telegramLaunchDiagnostic } from '../../lib/session-token.ts';
 import { useConnect } from '../../stores/connect.store.ts';
 import { useLocale } from '../../stores/locale.store.ts';
-import { useSession } from '../../stores/session.store.ts';
 import SiteFooter from './site-footer.component.azeroth';
 import SiteHeader from './site-header.component.azeroth';
 
@@ -29,9 +28,11 @@ export default component PublicShell(props: { children?: MountNode })
     {
         if (looksLikeTelegramLaunch(telegramLaunchDiagnostic()))
         {
-            void useSession().ready().then(() =>
+            void import('../../stores/session.store.ts').then(async ({ useSession }) =>
             {
-                if (useSession().signedIn())
+                const session = useSession();
+                await session.ready();
+                if (session.signedIn())
                 {
                     navigate('/app');
                 }
