@@ -12,7 +12,6 @@ import IconButton from '../../components/ui/icon-button.component.azeroth';
 import { COPY_CHIP } from '../../components/ui/variants.ts';
 import ShopChip from '../../components/shop/shop-chip.component.azeroth';
 import InviteChip from '../../components/social/invite-chip.component.azeroth';
-import VaultChip from '../../components/vault/vault-chip.component.azeroth';
 import LazyGramPanel from '../../components/gram/lazy-gram-panel.component.azeroth';
 import { client } from '../../api.ts';
 import Icon from '../../icons/icon.component.azeroth';
@@ -174,7 +173,6 @@ export default component MePage()
                     <LazyGramPanel />
 
                     <div class="hidden flex-wrap gap-3 has-[*]:flex">
-                        <VaultChip class="min-w-0 flex-[1_1_18rem]" />
                         <ShopChip class="min-w-0 flex-[1_1_18rem]" />
                         <InviteChip class="min-w-0 flex-[1_1_18rem]" />
                     </div>

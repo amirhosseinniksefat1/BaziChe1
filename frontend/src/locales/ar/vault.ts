@@ -142,6 +142,7 @@ export const vault: Pick<Dictionary, keyof typeof reference> = {
     'gram.checkDeposit': 'Check deposit',
     'gram.depositSent': 'Deposit sent. It credits after confirmation.',
     'gram.depositFailed': 'That deposit was not sent. Try again.',
+    'gram.wrongWallet': 'That is not the wallet linked to this account. Switch to the linked wallet and try again.',
     'gram.depositTooSmall': 'That amount is below the minimum deposit.',
     'gram.depositUnavailable': 'Deposits are not open yet.'
 

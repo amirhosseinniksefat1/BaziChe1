@@ -7,6 +7,7 @@ import IconButton from '../ui/icon-button.component.azeroth';
 import Input from '../ui/input.component.azeroth';
 import Panel from '../ui/panel.component.azeroth';
 import Skeleton from '../ui/skeleton.component.azeroth';
+import type { TonConnectUI } from '@tonconnect/ui';
 
 /**
  * Gram: link a TON wallet by TON Connect, and read the in-game balance.
@@ -27,6 +28,74 @@ import Skeleton from '../ui/skeleton.component.azeroth';
  * the house wallet and credits the ledger; the refresh button asks it to scan now.
  * While no house wallet is configured the deposit section says so and shows no address.
  */
+/**
+ * One TonConnectUI for the whole page, shared by connect and deposit and by every
+ * mount of this panel (profile and wallet page). Each instance renders its modal
+ * into the same #tc-widget-root and restores the same stored session, so a second
+ * instance fights the first over the modal and the session; and
+ * setConnectionNetwork throws while a wallet is connected, so it may only be
+ * called after connectionRestored settles and only while disconnected.
+ */
+let sharedUi: TonConnectUI | null = null;
+
+let sharedUiComing: Promise<TonConnectUI> | null = null;
+
+const tonConnectUi = async (): Promise<TonConnectUI> =>
+{
+    if (sharedUi === null)
+    {
+        sharedUiComing ??= import('@tonconnect/ui').then(({ TonConnectUI }) =>
+        {
+            sharedUi = new TonConnectUI({
+                manifestUrl: `${ window.location.origin }/tonconnect-manifest.json`,
+                analytics: { mode: 'off' }
+            });
+            return sharedUi;
+        });
+        await sharedUiComing;
+    }
+    await sharedUi!.connectionRestored;
+    return sharedUi!;
+};
+
+/**
+ * Open the wallet picker and wait for a connection. Closing the modal without
+ * picking a wallet rejects, so the button never hangs; picking one closes the
+ * modal with 'wallet-selected' and the status change that follows resolves.
+ */
+const connectViaModal = async (ui: TonConnectUI): Promise<void> =>
+{
+    await new Promise<void>((resolve, reject) =>
+    {
+        let settled = false;
+        const settle = (act: () => void) =>
+        {
+            if (!settled)
+            {
+                settled = true;
+                unsubscribeStatus();
+                unsubscribeModal();
+                act();
+            }
+        };
+        const unsubscribeStatus = ui.onStatusChange((connected) =>
+        {
+            if (connected !== null)
+            {
+                settle(resolve);
+            }
+        }, (error) => settle(() => reject(error)));
+        const unsubscribeModal = ui.onModalStateChange((state) =>
+        {
+            if (state.status === 'closed' && state.closeReason === 'action-cancelled' && !ui.connected)
+            {
+                settle(() => reject(new Error('modal-closed')));
+            }
+        });
+        void ui.openModal().catch((error: unknown) => settle(() => reject(error)));
+    });
+};
+
 export default component GramPanel(props: { class?: string })
 {
     const locale = useLocale();
@@ -131,45 +200,44 @@ export default component GramPanel(props: { class?: string })
         sending = true;
         try
         {
-            const [{ TonConnectUI }, { beginCell }] = await Promise.all([
-                import('@tonconnect/ui'),
+            const [ui, { beginCell }] = await Promise.all([
+                tonConnectUi(),
                 import('@ton/core')
             ]);
-            const ui = new TonConnectUI({
-                manifestUrl: `${ window.location.origin }/tonconnect-manifest.json`,
-                analytics: { mode: 'off' }
-            });
-            ui.setConnectionNetwork(held.network === 'mainnet' ? '-239' : '-3');
-            await ui.connectionRestored;
+            const chain: '-239' | '-3' = held.network === 'mainnet' ? '-239' : '-3';
             if (!ui.connected)
             {
-                await ui.openModal();
-                await new Promise<void>((resolve, reject) =>
-                {
-                    const unsubscribe = ui.onStatusChange((connected) =>
-                    {
-                        if (connected !== null)
-                        {
-                            unsubscribe();
-                            resolve();
-                        }
-                    }, reject);
-                });
+                ui.setConnectionNetwork(chain);
+                ui.setConnectRequestParameters(null);
+                await connectViaModal(ui);
+            }
+            const account = ui.account;
+            if (account === null || account.chain !== chain
+                || wallet === null || account.address.toLowerCase() !== wallet.rawAddress.toLowerCase())
+            {
+                throw new Error('wrong-wallet');
             }
             // The memo as a text comment: opcode 0, then the string. It is how the
             // server knows whose balance this transfer credits.
             const payload = beginCell().storeUint(0, 32).storeStringTail(deposit.memo).endCell().toBoc().toString('base64');
             await ui.sendTransaction({
                 validUntil: Math.floor(Date.now() / 1000) + 300,
-                network: held.network === 'mainnet' ? '-239' : '-3',
+                network: chain,
+                from: wallet.rawAddress,
                 messages: [{ address: deposit.houseWallet, amount: nano.toString(), payload }]
             });
             toasts.show({ kind: 'success', text: locale.t('gram.depositSent') });
             await checkNow();
         }
-        catch
+        catch (error)
         {
-            toasts.show({ kind: 'error', text: locale.t('gram.depositFailed') });
+            console.warn('[gram] deposit failed', error instanceof Error ? `${ error.name }: ${ error.message }` : String(error));
+            toasts.show({
+                kind: 'error',
+                text: locale.t(error instanceof Error && error.message === 'wrong-wallet'
+                    ? 'gram.wrongWallet'
+                    : 'gram.depositFailed')
+            });
         }
         finally
         {
@@ -208,21 +276,16 @@ export default component GramPanel(props: { class?: string })
 
         try
         {
-            const [{ TonConnectUI }, challenge] = await Promise.all([
-                import('@tonconnect/ui'),
+            const [ui, challenge] = await Promise.all([
+                tonConnectUi(),
                 client.gram.challenge()
             ]);
 
-            const ui = new TonConnectUI({
-                manifestUrl: `${ window.location.origin }/tonconnect-manifest.json`,
-                analytics: { mode: 'off' }
-            });
-            ui.setConnectionNetwork(held.network === 'mainnet' ? '-239' : '-3');
-            await ui.connectionRestored;
             if (ui.connected)
             {
                 await ui.disconnect();
             }
+            ui.setConnectionNetwork(held.network === 'mainnet' ? '-239' : '-3');
             ui.setConnectRequestParameters({ state: 'ready', value: { tonProof: challenge.payload } });
 
             const linked = await new Promise<GramState>((resolve, reject) =>
@@ -258,6 +321,16 @@ export default component GramPanel(props: { class?: string })
                     }).then(resolve, reject);
                 }, reject);
 
+                const unsubscribeModal = ui.onModalStateChange((state) =>
+                {
+                    if (state.status === 'closed' && state.closeReason === 'action-cancelled' && !ui.connected)
+                    {
+                        unsubscribeModal();
+                        unsubscribe();
+                        reject(new Error('modal-closed'));
+                    }
+                });
+
                 void ui.openModal().catch(reject);
             });
 
@@ -267,6 +340,7 @@ export default component GramPanel(props: { class?: string })
         }
         catch (error)
         {
+            console.warn('[gram] connect failed', error instanceof Error ? `${ error.name }: ${ error.message }` : String(error));
             const said = error instanceof ApiError && error.code === 'ton-unreachable'
                 ? 'gram.unreachable'
                 : error instanceof Error && error.message === 'no-proof'
