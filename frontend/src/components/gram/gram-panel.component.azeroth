@@ -12,7 +12,6 @@ import Input from '../ui/input.component.azeroth';
 import Panel from '../ui/panel.component.azeroth';
 import Skeleton from '../ui/skeleton.component.azeroth';
 import { memoPayload } from '../../lib/gram-memo.ts';
-import GramRake from './gram-rake.component.azeroth';
 import type { TonConnectUI } from '@tonconnect/ui';
 
 /**
@@ -39,7 +38,8 @@ import type { TonConnectUI } from '@tonconnect/ui';
  * address and memo), withdraw to the linked wallet, and the ledger history.
  * It reads the shared Gram store rather than fetching its own state, so the
  * balance here is the balance the create form and the lobby just checked.
- * The owner's rake income rides at the bottom and renders only for the owner.
+ * Nothing about the house's earnings belongs here, for anybody: rake income
+ * and the owner money summary live in Admin -> Money alone.
  */
 /**
  * Where a connect or deposit stopped, said to the server log. A wallet prompt that
@@ -771,7 +771,5 @@ export default component GramPanel(props: { class?: string })
             </div>
         </Show>
     </Panel>
-
-    <GramRake class="mt-6" />
     </div>
 }

@@ -182,4 +182,13 @@ export const vault: Pick<Dictionary, keyof typeof reference> = {
     'gram.rakeWallet': 'کیف پول ریک، برای برداشت دستی',
     'gram.rakeFrom': 'از پات {game}',
     'gram.rakeFromGame': 'از یه پات گرم',
+    'gram.moneyHouse': 'الان توی کیف پول خانه',
+    'gram.moneyHouseUnknown': 'الان از روی شبکه خونده نشد.',
+    'gram.moneyPlayers': 'بدهی به بازیکن‌ها (موجودی‌شون)',
+    'gram.moneyPots': 'قفل‌شده توی بازی‌های در حال انجام',
+    'gram.moneyWithdrawals': 'برداشت‌های در راه',
+    'gram.moneyDeposits': 'واریزهایی که هنوز شارژ نشدن',
+    'gram.moneySurplus': 'سهم تو، قابل برداشت',
+    'gram.moneySurplusLead': 'چیزی که بعد از کم کردن همه‌ی بدهی به بازیکن‌ها توی کیف پول خانه می‌مونه. کارمزد برداشت و هر چیز دیگه‌ای که اون‌جا نشسته هم توشه، پس فقط ریک نیست.',
+    'gram.moneyShort': 'کیف پول خانه کمتر از بدهی به بازیکن‌ها داره. پول برندار — شارژش کن.',
 };

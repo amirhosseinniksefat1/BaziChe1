@@ -184,4 +184,13 @@ export const vault: Pick<Dictionary, keyof typeof reference> = {
     'gram.rakeWallet': 'Rake wallet, for a manual sweep',
     'gram.rakeFrom': 'From a {game} pot',
     'gram.rakeFromGame': 'From a Gram pot',
+    'gram.moneyHouse': 'In the house wallet now',
+    'gram.moneyHouseUnknown': 'Could not be read from the chain just now.',
+    'gram.moneyPlayers': 'Owed to players (their balances)',
+    'gram.moneyPots': 'Locked in games being played',
+    'gram.moneyWithdrawals': 'Withdrawals on their way out',
+    'gram.moneyDeposits': 'Deposits not yet credited',
+    'gram.moneySurplus': 'Yours to take out',
+    'gram.moneySurplusLead': 'What is left in the house wallet after everything owed to players. It includes withdrawal fees and anything else that landed there, so it is not only rake.',
+    'gram.moneyShort': 'The house wallet holds less than the books owe players. Do not take money out - top it up.',
 };

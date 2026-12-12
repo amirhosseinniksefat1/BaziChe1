@@ -5,8 +5,9 @@ import type { DataSource, EntityManager } from 'typeorm';
 import { rowsOf } from '../../lib/rows.ts';
 import { maskOf } from '../stake/policy.ts';
 import { lockTable, tableRefusal } from '../table/service.ts';
+import { tonApiBalanceReader, type HouseBalanceReader } from './deposits.ts';
 import { potAccount, RAKE_ACCOUNT, settlementOf, userAccount } from './policy.ts';
-import type { TonNetwork } from './ton-proof.ts';
+import { tonAddressRaw, type TonNetwork } from './ton-proof.ts';
 
 /**
  * Gram betting: stakes are in-game balance, so locking them is a ledger move,
@@ -37,6 +38,12 @@ export interface GramBettingConfig
     stakeTiersNano: readonly bigint[];
     /** The rake taken off every settled pot, basis points, 0..2000. */
     rakeBps: number;
+    /** TonAPI key for the house-balance read, or '' for the public rate limit. */
+    apiKey?: string;
+    /** The house wallet's on-chain balance; injected so tests mock the chain. */
+    readHouseBalance?: HouseBalanceReader;
+    /** The clock the balance cache ages by; injected so tests can age it. */
+    now?: () => number;
     note?: (event: string, fields: Record<string, unknown>, level?: 'info' | 'warn') => void;
 }
 
@@ -227,6 +234,40 @@ export function createGramBetting(db: DataSource, config: GramBettingConfig, hoo
 {
     const available = config.houseWallet !== '';
 
+    /**
+     * The house wallet's on-chain balance, cached for half a minute: the
+     * owner's summary decorates a page, so a slow or dead TonAPI answers the
+     * last known figure (with its age shown) or nothing - never an error the
+     * page has to carry, and never a wait longer than the reader's timeout.
+     */
+    const houseRaw = config.houseWallet === '' ? null : tonAddressRaw(config.houseWallet);
+    const readBalance = config.readHouseBalance
+        ?? tonApiBalanceReader(config.network, config.apiKey ?? '');
+    const clock = config.now ?? (() => Date.now());
+    let balanceCache: { nano: bigint; at: number } | null = null;
+    const houseBalance = async (): Promise<{ nano: bigint; at: number } | null> =>
+    {
+        if (houseRaw === null)
+        {
+            return null;
+        }
+        if (balanceCache !== null && clock() - balanceCache.at < 30_000)
+        {
+            return balanceCache;
+        }
+        try
+        {
+            balanceCache = { nano: await readBalance(houseRaw), at: clock() };
+        }
+        catch (error)
+        {
+            config.note?.('gram house balance unreadable', {
+                reason: error instanceof Error ? error.message : 'unknown'
+            }, 'warn');
+        }
+        return balanceCache;
+    };
+
     const standingOf = async (userId: string): Promise<StandingRow | undefined> =>
         rowsOf<StandingRow>(await db.query(standingSql('u.id = $1'), [userId, config.network]))[0];
 
@@ -403,39 +444,89 @@ export function createGramBetting(db: DataSource, config: GramBettingConfig, hoo
         },
 
         /**
-         * The owner's rake: the posted total on `house:rake` for this network
-         * and the newest entries that built it. Read-only; sweeping it to a
-         * wallet is a manual act against this number, never automatic - an
-         * auto-sweep that double-pays is worse than a balance that waits.
+         * The owner's money summary: the rake total and its newest entries,
+         * and whose money the house wallet is holding. Read-only; sweeping
+         * the rake to a wallet is a manual act against these numbers, never
+         * automatic - an auto-sweep that double-pays is worse than a balance
+         * that waits.
+         *
+         * THE SURPLUS, because it is the number the owner acts on: what sits
+         * in the house wallet on chain, minus everything already spoken for -
+         * player balances, stakes locked in open pots (debited from balances
+         * at lock time, so they are owed on top of them), withdrawals debited
+         * but not yet sent, and deposits seen on chain but not yet posted.
+         * What is left is his to take out. It is deliberately not the rake
+         * total: withdrawal fees and network gas, faucet coins and any manual
+         * top-up all land in the surplus and none of them is rake. Negative
+         * means the house wallet holds less than the books owe - underfunded,
+         * shown as a warning, never clamped to a comforting zero. Absent
+         * while the on-chain balance cannot be read.
          */
         async rakeReport(): Promise<{
             network: TonNetwork;
             totalNano: string;
+            playerBalancesNano: string;
+            pendingWithdrawalsNano: string;
+            openPotsNano: string;
+            pendingDepositsNano: string;
+            houseBalanceNano?: string;
+            houseBalanceAt?: string;
+            surplusNano?: string;
             entries: { amountNano: string; betId: string; game?: string; tableId?: string; matchId?: string; at: string }[];
         }>
         {
-            const total = rowsOf<{ total: string }>(await db.query(
-                `select coalesce(sum(delta_nano), 0)::text as total from gram_ledger
-                  where network = $1 and account_key = $2 and status = 'posted'`,
-                [config.network, RAKE_ACCOUNT]
-            ))[0]?.total ?? '0';
-            const entries = rowsOf<{
-                amount_nano: string; reference: string; created_at: Date;
-                game: string | null; table_id: string | null; match_id: string | null;
-            }>(await db.query(
-                `select l.delta_nano::text as amount_nano, l.reference, l.created_at,
-                        b.game, b.table_id, b.match_id
-                   from gram_ledger l
-                   left join gram_bets b on b.id::text = l.reference
-                  where l.network = $1 and l.account_key = $2 and l.status = 'posted'
-                  order by l.created_at desc, l.id desc
-                  limit 20`,
-                [config.network, RAKE_ACCOUNT]
-            ));
+            const [sums, pending, entries, house] = await Promise.all([
+                db.query(
+                    `select
+                        coalesce(sum(delta_nano) filter (where account_key = $2 and status = 'posted'), 0)::text as rake,
+                        coalesce(sum(delta_nano) filter (where account_key like 'user:%' and status = 'posted'), 0)::text as players,
+                        coalesce(sum(delta_nano) filter (where account_key like 'pot:%' and status = 'posted'), 0)::text as pots,
+                        coalesce(sum(delta_nano) filter (where account_key like 'user:%' and status = 'pending'), 0)::text as pending_deposits
+                       from gram_ledger
+                      where network = $1`,
+                    [config.network, RAKE_ACCOUNT]
+                ),
+                db.query(
+                    `select coalesce(sum(amount_nano), 0)::text as total from gram_withdrawals
+                      where network = $1 and state = 'pending'`,
+                    [config.network]
+                ),
+                db.query(
+                    `select l.delta_nano::text as amount_nano, l.reference, l.created_at,
+                            b.game, b.table_id, b.match_id
+                       from gram_ledger l
+                       left join gram_bets b on b.id::text = l.reference
+                      where l.network = $1 and l.account_key = $2 and l.status = 'posted'
+                      order by l.created_at desc, l.id desc
+                      limit 20`,
+                    [config.network, RAKE_ACCOUNT]
+                ),
+                houseBalance()
+            ]);
+            const held = rowsOf<{
+                rake: string; players: string; pots: string; pending_deposits: string;
+            }>(sums)[0];
+            const rake = BigInt(held?.rake ?? '0');
+            const players = BigInt(held?.players ?? '0');
+            const pots = BigInt(held?.pots ?? '0');
+            const pendingDeposits = BigInt(held?.pending_deposits ?? '0');
+            const pendingWithdrawals = BigInt(rowsOf<{ total: string }>(pending)[0]?.total ?? '0');
             return {
                 network: config.network,
-                totalNano: total,
-                entries: entries.map((row) => ({
+                totalNano: rake.toString(),
+                playerBalancesNano: players.toString(),
+                pendingWithdrawalsNano: pendingWithdrawals.toString(),
+                openPotsNano: pots.toString(),
+                pendingDepositsNano: pendingDeposits.toString(),
+                ...(house === null ? {} : {
+                    houseBalanceNano: house.nano.toString(),
+                    houseBalanceAt: new Date(house.at).toISOString(),
+                    surplusNano: (house.nano - players - pots - pendingWithdrawals - pendingDeposits).toString()
+                }),
+                entries: rowsOf<{
+                    amount_nano: string; reference: string; created_at: Date;
+                    game: string | null; table_id: string | null; match_id: string | null;
+                }>(entries).map((row) => ({
                     amountNano: row.amount_nano,
                     betId: row.reference,
                     ...(row.game === null ? {} : { game: row.game }),

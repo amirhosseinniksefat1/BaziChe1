@@ -2,7 +2,7 @@ import { createResource } from 'azerothjs';
 
 import { client } from '../../api.ts';
 import { copyText } from '../../lib/clipboard.ts';
-import { gramOf, shortGramAddress } from '../../lib/gram.ts';
+import { gramOf, nanoOf, shortGramAddress } from '../../lib/gram.ts';
 import type { GameId } from '../../data/games.ts';
 import { useCatalogue } from '../../stores/catalogue.store.ts';
 import { useLocale } from '../../stores/locale.store.ts';
@@ -10,14 +10,15 @@ import IconButton from '../ui/icon-button.component.azeroth';
 import Panel from '../ui/panel.component.azeroth';
 
 /**
- * The owner's Gram rake income: the posted total on the house rake account and
- * the newest pots it came from.
+ * The owner's Gram rake income and money summary: the posted total on the
+ * house rake account, the newest pots it came from, and whose money the
+ * house wallet is holding against what is his to take out.
  *
- * The endpoint is owner-only and answers 404 to everybody else, so this section
- * simply does not exist for a reader who is not the owner - no locked door, no
- * hint that there is income to see. That is what lets the same component sit on
- * the Wallet page (where the owner actually looks at money) and in the admin
- * money surface (where staff look), rendering in both only for the owner.
+ * Admin -> Money is its only home - never the Wallet page, where players
+ * (and the owner as a player) must see nothing about the house's earnings.
+ * The endpoint is owner-only and answers 404 to everybody else, so even in
+ * the admin surface this section simply does not exist for staff who are
+ * not the owner - no locked door, no hint that there is income to see.
  */
 export default component GramRake(props: { class?: string })
 {
@@ -29,6 +30,17 @@ export default component GramRake(props: { class?: string })
     derived held = read.error() === null ? (read.data() ?? null) : null;
 
     derived entries = held?.entries ?? [];
+
+    // Money already spoken for, shown only while there is some: a row of
+    // zeroes every day teaches the owner to stop reading the one row that
+    // matters, the surplus under them.
+    derived committed = [
+        { key: 'gram.moneyPots', nano: held?.openPotsNano },
+        { key: 'gram.moneyWithdrawals', nano: held?.pendingWithdrawalsNano },
+        { key: 'gram.moneyDeposits', nano: held?.pendingDepositsNano }
+    ].filter((row) => (nanoOf(row.nano) ?? 0n) !== 0n);
+
+    derived surplus = nanoOf(held?.surplusNano);
 
     const gameName = (game: string | undefined): string =>
     {
@@ -61,6 +73,44 @@ export default component GramRake(props: { class?: string })
                     </div>
                 </Show>
             </dl>
+
+            <dl class="divide-y divide-line rounded-panel border border-line bg-field">
+                <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                    <dt class="text-ui-sm text-muted">{ locale.t('gram.moneyHouse') }</dt>
+                    <dd class="text-ui-md font-semibold text-text">
+                        <Show when={ held?.houseBalanceNano !== undefined }>
+                            <span class="tally">{ gramOf(held?.houseBalanceNano ?? '0') }</span> GRAM
+                        </Show>
+                        <Show when={ held?.houseBalanceNano === undefined }>
+                            { locale.t('gram.moneyHouseUnknown') }
+                        </Show>
+                    </dd>
+                </div>
+                <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                    <dt class="text-ui-sm text-muted">{ locale.t('gram.moneyPlayers') }</dt>
+                    <dd class="text-ui-md font-semibold text-text"><span class="tally">{ gramOf(held?.playerBalancesNano ?? '0') }</span> GRAM</dd>
+                </div>
+                <For each={ committed } key={ (row) => row.key } let={ row }>
+                    <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                        <dt class="text-ui-sm text-muted">{ locale.t(row.key) }</dt>
+                        <dd class="text-ui-md font-semibold text-text"><span class="tally">{ gramOf(row.nano ?? '0') }</span> GRAM</dd>
+                    </div>
+                </For>
+                <Show when={ surplus !== null }>
+                    <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                        <dt class="text-ui-sm font-semibold text-text">{ locale.t('gram.moneySurplus') }</dt>
+                        <dd class={ () => `text-ui-2xl font-bold ${ (surplus ?? 0n) < 0n ? 'text-danger' : 'text-text' }` }>
+                            <span class="tally">{ gramOf(surplus ?? 0n) }</span> GRAM
+                        </dd>
+                    </div>
+                </Show>
+            </dl>
+            <Show when={ surplus !== null && surplus < 0n }>
+                <p class="text-ui-sm font-semibold text-danger" role="alert">{ locale.t('gram.moneyShort') }</p>
+            </Show>
+            <Show when={ surplus !== null && surplus >= 0n }>
+                <p class="text-ui-sm text-muted">{ locale.t('gram.moneySurplusLead') }</p>
+            </Show>
 
             <Show when={ entries.length === 0 }>
                 <p class="text-ui-sm text-muted">{ locale.t('gram.rakeEmpty') }</p>

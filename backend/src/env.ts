@@ -233,10 +233,12 @@ export function loadServerConfig()
             gramWithdrawFee: optional('GRAM_WITHDRAW_FEE'),
 
             /**
-             * The owner's Telegram id, for the owner-only Gram rake report: a
-             * Telegram session is a guest session with no wallet to be the
-             * admin wallet, so this names the one Telegram account that may
-             * read the house's earnings. Empty, only the admin wallet may.
+             * The owner's Telegram id. A Telegram Mini App session is a guest
+             * session with no wallet to be the admin wallet with, so this
+             * names the one Telegram account that IS the owner: his profile
+             * draws the admin shield, the admin panel opens for him, and the
+             * owner-only Gram rake report answers him. Empty, only the admin
+             * wallet is the owner.
              */
             adminTelegramId: optional('ADMIN_TELEGRAM_ID')
     };

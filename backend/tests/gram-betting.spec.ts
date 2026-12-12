@@ -42,6 +42,7 @@ const fakeDb = () =>
     let bets: BetRow[] = [];
     let chairs: { seat: number; user_id: string | null; ready: boolean }[] = [];
     let players: { seat: number; user_id: string }[] = [];
+    let withdrawals: { amount: bigint; state: string }[] = [];
     let table = { game: 'chess', seats: 2, status: 'open', mode: 'live', amount: '500000000', currency: 'gram', game_on: true };
     let liveMatch = false;
 
@@ -146,6 +147,26 @@ const fakeDb = () =>
         {
             return players.map((one) => ({ ...one }));
         }
+        if (sql.includes('as players'))
+        {
+            const sum = (match: (row: LedgerRow) => boolean) => ledger
+                .filter(match)
+                .reduce((total, row) => total + row.delta, 0n)
+                .toString();
+            return [{
+                rake: sum((row) => row.accountKey === String(params[1]) && row.status === 'posted'),
+                players: sum((row) => row.accountKey.startsWith('user:') && row.status === 'posted'),
+                pots: sum((row) => row.accountKey.startsWith('pot:') && row.status === 'posted'),
+                pending_deposits: sum((row) => row.accountKey.startsWith('user:') && row.status === 'pending')
+            }];
+        }
+        if (sql.includes('from gram_withdrawals'))
+        {
+            const total = withdrawals
+                .filter((row) => row.state === 'pending')
+                .reduce((sum, row) => sum + row.amount, 0n);
+            return [{ total: total.toString() }];
+        }
         if (sql.includes('sum(delta_nano)') && sql.includes('house:rake') === false && sql.includes('account_key = $2'))
         {
             const total = ledger
@@ -233,18 +254,39 @@ const fakeDb = () =>
             return ledger
                 .filter((row) => row.accountKey === accountKey && row.status === 'posted')
                 .reduce((total, row) => total + row.delta, 0n);
+        },
+        seedRow(accountKey: string, delta: bigint, status = 'posted', kind = 'adjustment')
+        {
+            ledger.push({
+                accountKey, userId: null, kind, status, delta,
+                key: `seed-row:${ ledger.length }`, reference: 'seed', createdAt: new Date()
+            });
+        },
+        seedWithdrawal(amount: bigint, state = 'pending')
+        {
+            withdrawals.push({ amount, state });
         }
     };
 };
 
-const setup = (houseWallet = HOUSE) =>
+const setup = (
+    houseWallet = HOUSE,
+    over: Partial<{ readHouseBalance: (raw: string) => Promise<bigint>; now: () => number }> = {}
+) =>
 {
     const fake = fakeDb();
     const betting = createGramBetting(fake.db, {
         network: 'testnet',
         houseWallet,
         stakeTiersNano: stakeTiersOf('0.1,0.5,1,2,5') as bigint[],
-        rakeBps: 1000
+        rakeBps: 1000,
+        // No test reaches the chain: the balance is unreadable unless a test
+        // hands over a reader of its own.
+        readHouseBalance: async () =>
+        {
+            throw new Error('no chain in tests');
+        },
+        ...over
     }, { deal: async () => fake.deal() });
     const tx = { query: fake.db.query } as unknown as EntityManager;
     return { fake, betting, tx };
@@ -453,5 +495,82 @@ describe('gram settlement', () =>
         expect(report.totalNano).toBe('100000000');
         expect(report.entries).toHaveLength(1);
         expect(report.entries[0]).toMatchObject({ amountNano: '100000000', game: 'chess', matchId: MATCH });
+    });
+});
+
+describe('gram owner money summary', () =>
+{
+    it('splits the house wallet into owed, committed and the owner surplus', async () =>
+    {
+        const { fake, betting } = setup(HOUSE, { readHouseBalance: async () => 2_000_000_000n });
+        fake.seed(user(1), 500_000_000n);
+        fake.seed(user(2), 300_000_000n);
+        fake.seedRow('house:rake', 100_000_000n, 'posted', 'fee');
+        // A game being played: stakes already debited from balances, still owed.
+        fake.seedRow('pot:open-bet', 200_000_000n, 'posted', 'bet');
+        // A deposit on chain but not yet posted, and a withdrawal debited but
+        // not yet sent; a sent one is already gone from the wallet.
+        fake.seedRow(`user:${ user(1) }`, 50_000_000n, 'pending', 'deposit');
+        fake.seedWithdrawal(110_000_000n);
+        fake.seedWithdrawal(90_000_000n, 'sent');
+
+        const report = await betting.rakeReport();
+        expect(report.totalNano).toBe('100000000');
+        expect(report.playerBalancesNano).toBe('800000000');
+        expect(report.openPotsNano).toBe('200000000');
+        expect(report.pendingDepositsNano).toBe('50000000');
+        expect(report.pendingWithdrawalsNano).toBe('110000000');
+        expect(report.houseBalanceNano).toBe('2000000000');
+        // 2.0 in the wallet, 0.8 + 0.2 + 0.05 + 0.11 spoken for: 0.84 is his.
+        expect(report.surplusNano).toBe('840000000');
+    });
+
+    it('shows a negative surplus when the house holds less than it owes', async () =>
+    {
+        const { fake, betting } = setup(HOUSE, { readHouseBalance: async () => 399_000_000n });
+        fake.seed(user(1), 390_000_000n);
+        fake.seedWithdrawal(110_000_000n);
+        const report = await betting.rakeReport();
+        expect(report.surplusNano).toBe('-101000000');
+    });
+
+    it('answers the books without a surplus while the chain cannot be read', async () =>
+    {
+        const { fake, betting } = setup();
+        fake.seed(user(1), 500_000_000n);
+        const report = await betting.rakeReport();
+        expect(report.playerBalancesNano).toBe('500000000');
+        expect(report.houseBalanceNano).toBeUndefined();
+        expect(report.surplusNano).toBeUndefined();
+    });
+
+    it('caches the house balance and falls back to the stale figure', async () =>
+    {
+        let clock = 1_000_000;
+        let reads = 0;
+        let chainDown = false;
+        const { betting } = setup(HOUSE, {
+            now: () => clock,
+            readHouseBalance: async () =>
+            {
+                reads += 1;
+                if (chainDown)
+                {
+                    throw new Error('tonapi down');
+                }
+                return 700_000_000n;
+            }
+        });
+        expect((await betting.rakeReport()).houseBalanceNano).toBe('700000000');
+        clock += 10_000;
+        expect((await betting.rakeReport()).houseBalanceNano).toBe('700000000');
+        expect(reads).toBe(1);
+
+        clock += 60_000;
+        chainDown = true;
+        const stale = await betting.rakeReport();
+        expect(reads).toBe(2);
+        expect(stale.houseBalanceNano).toBe('700000000');
+        expect(stale.houseBalanceAt).toBe(new Date(1_000_000).toISOString());
     });
 });

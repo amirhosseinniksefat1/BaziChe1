@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { DataSource } from 'typeorm';
 
-import { parseTonApiTransaction, type IncomingTransfer } from '../src/domains/gram/deposits.ts';
+import { parseTonApiBalance, parseTonApiTransaction, type IncomingTransfer } from '../src/domains/gram/deposits.ts';
 import { createGramService } from '../src/domains/gram/service.ts';
 
 const HOUSE = `0:${ 'aa'.repeat(32) }`;
@@ -279,5 +279,15 @@ describe('tonapi transaction parsing', () =>
             hash: 'x', utime: NOW,
             in_msg: { source: { address: LINKED }, destination: { address: HOUSE }, value: '1.5' }
         })).toBeNull();
+    });
+
+    it('reads a house balance exactly, and refuses one a JSON number already rounded', () =>
+    {
+        expect(parseTonApiBalance({ balance: 399_000_000 })).toBe(399_000_000n);
+        expect(parseTonApiBalance({ balance: '123456789012345678' })).toBe(123456789012345678n);
+        expect(parseTonApiBalance({ balance: 2 ** 60 })).toBeNull();
+        expect(parseTonApiBalance({ balance: -1 })).toBeNull();
+        expect(parseTonApiBalance({})).toBeNull();
+        expect(parseTonApiBalance(null)).toBeNull();
     });
 });

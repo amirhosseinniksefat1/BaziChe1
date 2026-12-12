@@ -1761,10 +1761,30 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
     const roleOf = (row: { address: string | null; staff_role: GrantedRole | null }) =>
         isAdminAddress(row.address, config.adminWallet) ? 'owner' as const : row.staff_role;
 
+    /**
+     * The owner's other identity: the Telegram account ADMIN_TELEGRAM_ID
+     * names. A Telegram Mini App session is a guest session with no wallet
+     * to be the admin wallet with, so without this the owner inside Telegram
+     * is a stranger to his own admin panel - no shield on his profile, the
+     * /admin guards refusing him, the rake report the one door that knew
+     * him. The account it names IS the owner, with the owner's role
+     * everywhere staff are read; the id is verified by Telegram initData at
+     * sign-in, never claimed by the client. Empty, nobody is.
+     */
+    const telegramOwner = async (userId: string): Promise<boolean> =>
+        (config.adminTelegramId ?? '') !== ''
+        && (await db.query(
+            `select 1 from telegram_accounts where user_id = $1 and telegram_id = $2::bigint`,
+            [userId, config.adminTelegramId]
+        ) as unknown[]).length > 0;
+
     const staffOf = async (me: string) =>
     {
         const row = await identity.profileFor(me);
-        const role = row === null || row.is_suspended ? null : roleOf(row);
+        const held = row === null || row.is_suspended ? null : roleOf(row);
+        const role = held === 'owner' || row === null || row.is_suspended
+            ? held
+            : await telegramOwner(me) ? 'owner' as const : held;
 
         return row === null || role === null
             ? null
@@ -2425,6 +2445,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         houseWallet: config.tonHouseWallet ?? '',
         stakeTiersNano: gramTiers,
         rakeBps: gramRakeBps,
+        apiKey: config.tonApiKey ?? '',
         note
     }, { deal: (tx, tableId) => match.dealIn(tx, tableId) });
 
@@ -2453,7 +2474,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         note
     });
 
-    const present = (row: {
+    const present = async (row: {
         id: string;
         handle: string;
         display_name: string;
@@ -2464,9 +2485,13 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         address: string | null;
         created_at: Date;
         staff_role: GrantedRole | null;
-    } & ProfileLooks): Account =>
+    } & ProfileLooks): Promise<Account> =>
     {
-        const role = roleOf(row);
+        const held = roleOf(row);
+        // The Telegram owner reads as the owner here too, so his profile
+        // draws the admin shield and the /admin guards let him in; see
+        // `telegramOwner` where staff are read.
+        const role = held === 'owner' ? held : await telegramOwner(row.id) ? 'owner' as const : held;
 
         return {
             id: row.id,
@@ -2637,7 +2662,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
             async me(userId)
             {
                 const row = await identity.profileFor(userId);
-                return row === null ? null : present(row);
+                return row === null ? null : await present(row);
             },
 
             async challenge(address, deviceId)
@@ -2685,14 +2710,14 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
                 }
 
                 const row = await identity.profileFor(userId);
-                return { token: result.token, account: present(row!) };
+                return { token: result.token, account: await present(row!) };
             },
 
             async signInWithTelegram(input)
             {
                 const result = await identity.signInWithTelegram(input);
                 const row = await identity.profileFor(result.principal.userId);
-                return { token: result.token, account: present(row!) };
+                return { token: result.token, account: await present(row!) };
             },
 
             noteTelegramLaunch(diagnostic)
@@ -2726,7 +2751,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
             {
                 const row = await identity.setProfile(userId, input);
                 await ringProfile(userId);
-                return present(row);
+                return await present(row);
             },
 
             async uploadAvatar(data)
@@ -3419,18 +3444,12 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
 
             async gramRake(me)
             {
-                // Owner-only, by either of the owner's identities: the admin
-                // wallet (the `wallet` ability only the owner holds), or the
-                // Telegram account ADMIN_TELEGRAM_ID names - a Telegram session
-                // has no wallet to be the admin wallet with. Nobody else, and
-                // a refusal is the usual admin 404.
-                const owner = await ableTo(me, 'wallet') !== null
-                    || ((config.adminTelegramId ?? '') !== ''
-                        && (await db.query(
-                            `select 1 from telegram_accounts where user_id = $1 and telegram_id = $2::bigint`,
-                            [me, config.adminTelegramId]
-                        ) as unknown[]).length > 0);
-                if (!owner)
+                // Owner-only: the `wallet` ability only the owner holds, by
+                // either of his identities - the admin wallet, or the
+                // Telegram account ADMIN_TELEGRAM_ID names (see
+                // `telegramOwner`). Nobody else, and a refusal is the usual
+                // admin 404.
+                if (await ableTo(me, 'wallet') === null)
                 {
                     return null;
                 }

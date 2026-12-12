@@ -121,3 +121,53 @@ export function tonApiTransferReader(network: TonNetwork, apiKey: string, limit 
             .filter((one): one is IncomingTransfer => one !== null);
     };
 }
+
+/** Reads one account's on-chain balance, nanoGram. Injected so tests mock the chain. */
+export type HouseBalanceReader = (houseRaw: string) => Promise<bigint>;
+
+/**
+ * A TonAPI account balance as nanoGram, or null when it is not one. The wire
+ * shape is a JSON number today; a number past the safe-integer range has
+ * already lost nanoGram it cannot get back, so it is refused rather than
+ * shown as a slightly wrong house balance. A decimal string is taken exactly.
+ */
+export function parseTonApiBalance(body: unknown): bigint | null
+{
+    const balance = (body as { balance?: unknown } | null)?.balance;
+    if (typeof balance === 'string' && /^[0-9]+$/.test(balance))
+    {
+        return BigInt(balance);
+    }
+    if (typeof balance === 'number' && Number.isSafeInteger(balance) && balance >= 0)
+    {
+        return BigInt(balance);
+    }
+    return null;
+}
+
+/**
+ * The live balance reader, for the owner's money summary. Short timeout on
+ * purpose: this decorates a page, it must never hold one up - the caller
+ * caches the answer and shows "unavailable" when this throws.
+ */
+export function tonApiBalanceReader(network: TonNetwork, apiKey: string): HouseBalanceReader
+{
+    return async (houseRaw) =>
+    {
+        const url = `${ tonApiBase(network) }/v2/blockchain/accounts/${ encodeURIComponent(houseRaw) }`;
+        const response = await fetch(url, {
+            headers: apiKey === '' ? {} : { Authorization: `Bearer ${ apiKey }` },
+            signal: AbortSignal.timeout(3_000)
+        });
+        if (!response.ok)
+        {
+            throw new Error(`TonAPI answered ${ response.status } for the house balance.`);
+        }
+        const balance = parseTonApiBalance(await response.json() as unknown);
+        if (balance === null)
+        {
+            throw new Error('TonAPI answered without a readable house balance.');
+        }
+        return balance;
+    };
+}

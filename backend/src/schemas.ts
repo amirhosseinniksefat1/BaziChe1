@@ -586,14 +586,27 @@ export const gramHistory = object({
 export type GramHistory = Infer<typeof gramHistory>;
 
 /**
- * The owner's Gram rake: the posted total on the ledger's `house:rake` account
- * for the configured network, and the newest entries that built it. Owner-only;
- * `rakeWallet` is the configured sweep destination, shown for the manual sweep
- * and never sent to automatically.
+ * The owner's Gram money summary: the posted rake total on the ledger's
+ * `house:rake` account for the configured network, the newest entries that
+ * built it, and whose money the house wallet is holding - player balances,
+ * stakes in open pots, withdrawals on their way out, deposits not yet posted.
+ * `houseBalanceNano` is the wallet's on-chain balance (cached, with
+ * `houseBalanceAt` saying when it was read) and `surplusNano` is what is left
+ * of it once everything owed is taken out: the owner's to withdraw, negative
+ * when the house is underfunded. Both are absent while the chain cannot be
+ * read. Owner-only; `rakeWallet` is the configured sweep destination, shown
+ * for the manual sweep and never sent to automatically.
  */
 export const adminGramRake = object({
     network: enumOf(['testnet', 'mainnet']),
     totalNano: string(),
+    playerBalancesNano: string(),
+    pendingWithdrawalsNano: string(),
+    openPotsNano: string(),
+    pendingDepositsNano: string(),
+    houseBalanceNano: string().optional(),
+    houseBalanceAt: string().optional(),
+    surplusNano: string().optional(),
     rakeWallet: string().optional(),
     entries: array(object({
         amountNano: string(),
