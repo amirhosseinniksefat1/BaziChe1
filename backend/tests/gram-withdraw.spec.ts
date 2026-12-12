@@ -159,7 +159,8 @@ const fakeDb = () =>
         if (sql.includes('from gram_ledger'))
         {
             return ledger
-                .filter((row) => row.accountKey === String(params[1]))
+                .filter((row) => row.accountKey === String(params[1])
+                    && (!sql.includes("kind <> 'withdrawal'") || row.kind !== 'withdrawal'))
                 .map((row) => ({
                     kind: row.kind,
                     delta_nano: row.delta.toString(),
@@ -388,7 +389,7 @@ describe('gram withdrawals', () =>
         expect(fake.withdrawals).toHaveLength(0);
     });
 
-    it('shows ledger movements and withdrawals in history', async () =>
+    it('shows each withdrawal once in history, as its record with state', async () =>
     {
         const { sender } = mockSender();
         const { fake, withdrawals } = setup(sender);
@@ -396,8 +397,12 @@ describe('gram withdrawals', () =>
         await withdrawals.withdraw(ME, { amountNano: '500000000', requestId: REQUEST });
 
         const history = await withdrawals.history(ME);
-        expect(history.entries[0]).toMatchObject({ kind: 'withdrawal', deltaNano: '-500000000', status: 'posted' });
-        expect(history.withdrawals[0]).toMatchObject({ id: REQUEST, state: 'sent' });
+        // The debit ledger row is not listed again beside the record: the
+        // seed deposit is the only entry, the withdrawal appears once.
+        expect(history.entries).toHaveLength(1);
+        expect(history.entries[0]).toMatchObject({ kind: 'deposit', deltaNano: '1000000000', status: 'posted' });
+        expect(history.withdrawals).toHaveLength(1);
+        expect(history.withdrawals[0]).toMatchObject({ id: REQUEST, state: 'sent', amountNano: '500000000' });
     });
 });
 

@@ -65,8 +65,13 @@ export interface GramWithdrawalView
 
 export interface GramHistoryView
 {
+    /**
+     * Ledger movements except withdrawals: a withdrawal's debit (and any
+     * reversal) is represented once, by its record in `withdrawals` below,
+     * which carries the pending/sent/failed state the ledger row cannot.
+     */
     entries: {
-        kind: 'deposit' | 'withdrawal' | 'bet' | 'payout' | 'refund' | 'fee' | 'adjustment';
+        kind: 'deposit' | 'bet' | 'payout' | 'refund' | 'fee' | 'adjustment';
         deltaNano: string;
         status: 'pending' | 'posted' | 'reversed';
         reference: string;
@@ -471,7 +476,12 @@ export function createGramWithdrawals(db: DataSource, config: GramWithdrawalsCon
             return { sent, failed, pending: still };
         },
 
-        /** The wallet page's history: newest ledger movements and withdrawals. */
+        /**
+         * The wallet page's history: newest ledger movements and withdrawals.
+         * Withdrawal ledger rows are excluded - the withdrawal record is the
+         * one row a withdrawal gets, with its state; listing both showed
+         * every withdrawal twice.
+         */
         async history(me: string): Promise<GramHistoryView>
         {
             const entries = rowsOf<{
@@ -480,7 +490,7 @@ export function createGramWithdrawals(db: DataSource, config: GramWithdrawalsCon
             }>(await db.query(
                 `select kind, delta_nano::text as delta_nano, status, reference, created_at
                    from gram_ledger
-                  where network = $1 and account_key = $2
+                  where network = $1 and account_key = $2 and kind <> 'withdrawal'
                   order by created_at desc, id desc
                   limit 50`,
                 [config.network, userAccount(me)]

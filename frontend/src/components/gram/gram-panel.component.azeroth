@@ -473,6 +473,30 @@ export default component GramPanel(props: { class?: string })
     const withdrawalLabel = (state: GramHistory['withdrawals'][number]['state']): string =>
         locale.t(`gram.withdrawalState.${ state }` as MessageKey);
 
+    /**
+     * One chronological history: ledger movements and withdrawal records
+     * merged newest first. Withdrawals come only from their records (the
+     * server keeps their ledger rows out of `entries`), so each appears
+     * once, with its pending/sent/failed state. A failed withdrawal's
+     * amount came back, so it carries no minus.
+     */
+    derived historyRows = [
+        ...(history?.entries ?? []).map((entry) => ({
+            key: `entry-${ entry.reference }-${ entry.createdAt }-${ entry.deltaNano }`,
+            at: entry.createdAt,
+            label: kindLabel(entry.kind),
+            detail: entry.status === 'posted' ? '' : statusLabel(entry.status),
+            amount: signed(entry.deltaNano)
+        })),
+        ...(history?.withdrawals ?? []).map((one) => ({
+            key: `withdrawal-${ one.id }`,
+            at: one.createdAt,
+            label: `${ locale.t('gram.kind.withdrawal') } · ${ withdrawalLabel(one.state) }`,
+            detail: shortGramAddress(one.destination),
+            amount: one.state === 'failed' ? gramOf(one.amountNano) : `−${ gramOf(one.amountNano) }`
+        }))
+    ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+
     const connect = async () =>
     {
         if (connecting || held === null)
@@ -723,43 +747,23 @@ export default component GramPanel(props: { class?: string })
                         { locale.t('common.retry') }
                     </Button>
                 </Show>
-                <Show when={ history !== null && history.entries.length === 0 && history.withdrawals.length === 0 }>
+                <Show when={ history !== null && historyRows.length === 0 }>
                     <p class="text-ui-sm text-muted">{ locale.t('gram.historyEmpty') }</p>
                 </Show>
-                <Show when={ history !== null && history.entries.length > 0 }>
+                <Show when={ historyRows.length > 0 }>
                     <ul class="divide-y divide-line rounded-panel border border-line bg-field">
-                        <For each={ history?.entries ?? [] } key={ (entry) => `${ entry.reference }-${ entry.createdAt }-${ entry.deltaNano }` } let={ entry }>
+                        <For each={ historyRows } key={ (row) => row.key } let={ row }>
                             <li class="flex items-baseline justify-between gap-3 px-4 py-3">
                                 <span class="flex min-w-0 flex-col">
-                                    <span class="truncate text-ui-sm font-semibold text-text">{ kindLabel(entry.kind) }</span>
+                                    <span class="truncate text-ui-sm font-semibold text-text">{ row.label }</span>
                                     <span class="text-ui-xs text-muted">
-                                        { locale.date(Date.parse(entry.createdAt), { dateStyle: 'medium', timeStyle: 'short' }) }
-                                        <Show when={ entry.status !== 'posted' }>
-                                            <span> · { statusLabel(entry.status) }</span>
+                                        { locale.date(Date.parse(row.at), { dateStyle: 'medium', timeStyle: 'short' }) }
+                                        <Show when={ row.detail !== '' }>
+                                            <span> · { row.detail }</span>
                                         </Show>
                                     </span>
                                 </span>
-                                <span class="shrink-0 text-ui-md font-semibold text-text"><span class="tally">{ signed(entry.deltaNano) }</span> GRAM</span>
-                            </li>
-                        </For>
-                    </ul>
-                </Show>
-                <Show when={ history !== null && history.withdrawals.length > 0 }>
-                    <ul class="divide-y divide-line rounded-panel border border-line bg-field">
-                        <For each={ history?.withdrawals ?? [] } key={ (one) => one.id } let={ one }>
-                            <li class="flex items-baseline justify-between gap-3 px-4 py-3">
-                                <span class="flex min-w-0 flex-col">
-                                    <span class="truncate text-ui-sm font-semibold text-text">
-                                        { locale.t('gram.kind.withdrawal') } · { withdrawalLabel(one.state) }
-                                    </span>
-                                    <span class="text-ui-xs text-muted">
-                                        { locale.date(Date.parse(one.createdAt), { dateStyle: 'medium', timeStyle: 'short' }) }
-                                        { ' · ' }{ shortGramAddress(one.destination) }
-                                    </span>
-                                </span>
-                                <span class="shrink-0 text-ui-md font-semibold text-text">
-                                    −<span class="tally">{ gramOf(one.amountNano) }</span> GRAM
-                                </span>
+                                <span class="shrink-0 text-ui-md font-semibold text-text"><span class="tally">{ row.amount }</span> GRAM</span>
                             </li>
                         </For>
                     </ul>

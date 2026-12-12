@@ -567,10 +567,14 @@ export const gramWithdrawal = object({
 
 export type GramWithdrawal = Infer<typeof gramWithdrawal>;
 
-/** The wallet page's history: ledger movements newest first, and withdrawals beside them. */
+/**
+ * The wallet page's history: ledger movements newest first, and withdrawals
+ * beside them. Withdrawals appear only as withdrawal records (with their
+ * state), never also as ledger entries, so each shows exactly once.
+ */
 export const gramHistory = object({
     entries: array(object({
-        kind: enumOf(['deposit', 'withdrawal', 'bet', 'payout', 'refund', 'fee', 'adjustment']),
+        kind: enumOf(['deposit', 'bet', 'payout', 'refund', 'fee', 'adjustment']),
         deltaNano: string(),
         status: enumOf(['pending', 'posted', 'reversed']),
         reference: string(),
