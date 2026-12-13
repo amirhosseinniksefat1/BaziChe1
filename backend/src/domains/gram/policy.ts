@@ -17,6 +17,12 @@
  *  - `house` - the float: deposits owed to players and withdrawals on their
  *    way out. Deliberately separate from `house:rake`, so "what did we earn"
  *    is never entangled with "what do we owe".
+ *  - `house:casino` - the house-banked casino's real-money book: real stakes
+ *    land here (`user:<uuid> -> house:casino`, kind `bet`) and real payouts
+ *    leave from here (kind `payout`), so its posted sum IS the casino's real
+ *    profit and loss, positive when the house is ahead. Bonus stakes and
+ *    bonus payouts never touch it - they move against `house:bonus`, so
+ *    virtual play cannot mint or burn real Gram. See `domains/casino/`.
  *  - `bonus:<uuid>` - a player's VIRTUAL bonus balance: welcome bonus and
  *    admin bonus grants. Playable at Gram tables; withdrawable only after it
  *    converts (below). Its counterpart is `house:bonus`, which goes negative
@@ -57,6 +63,9 @@ export const RAKE_ACCOUNT = 'house:rake';
 
 /** The virtual counterpart of every bonus balance; negative by the bonus outstanding. */
 export const BONUS_HOUSE_ACCOUNT = 'house:bonus';
+
+/** The house-banked casino's real book; its posted sum is the casino's real P&L. */
+export const CASINO_ACCOUNT = 'house:casino';
 
 export const userAccount = (userId: string): string => `user:${ userId }`;
 

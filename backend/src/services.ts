@@ -54,6 +54,7 @@ import { createGramService } from './domains/gram/service.ts';
 import { createGramBetting } from './domains/gram/betting.ts';
 import { createGramWithdrawals } from './domains/gram/withdrawals.ts';
 import { createGramGrants } from './domains/gram/bonus.ts';
+import { createCasino, DEFAULT_CASINO_FALLBACK_COVER_NANO } from './domains/casino/service.ts';
 import { houseWalletSender, type HouseWalletVersion } from './domains/gram/house-wallet.ts';
 import { DEFAULT_RAKE_BPS, DEFAULT_STAKE_TIERS_GRAM, DEFAULT_WELCOME_BONUS_GRAM, gramToNano as gramDecimalToNano, stakeTiersOf } from './domains/gram/policy.ts';
 import { tonAddressFriendly, tonAddressRaw } from './domains/gram/ton-proof.ts';
@@ -2481,6 +2482,20 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
 
     const gramGrants = createGramGrants(db, { network: gramNetwork, gates: gramGates, note });
 
+    const casino = createCasino(db, {
+        network: gramNetwork,
+        houseWallet: config.tonHouseWallet ?? '',
+        apiKey: config.tonApiKey ?? '',
+        minBetNano: gramNanoOr(config.casinoMinBet, '0.01'),
+        maxBetNano: gramNanoOr(config.casinoMaxBet, '1'),
+        maxPayoutNano: gramNanoOr(config.casinoMaxPayout, '20'),
+        fallbackCoverNano: config.casinoFallbackCover
+            ? gramNanoOr(config.casinoFallbackCover, '5')
+            : DEFAULT_CASINO_FALLBACK_COVER_NANO,
+        gates: gramGates,
+        note
+    });
+
     const identity = createIdentityService(db, {
         origin: config.origin,
         chainId: config.chainId,
@@ -2799,6 +2814,19 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
             withdraw: (me, input) => gramWithdrawals.withdraw(me, input),
             history: (me) => gramWithdrawals.history(me),
             noteClientDiagnostic: (diagnostic) => gram.noteClientDiagnostic(diagnostic)
+        },
+
+        casino: {
+            state: (me) => casino.state(me),
+            setClientSeed: (me, input) => casino.setClientSeed(me, input),
+            slots: (me, input) => casino.slots(me, input),
+            roulette: (me, input) => casino.roulette(me, input),
+            blackjack: (me, input) => casino.blackjack(me, input),
+            blackjackAction: (me, roundId, input) => casino.blackjackAction(me, roundId, input),
+            crash: (me, input) => casino.crash(me, input),
+            crashState: (me, roundId) => casino.crashState(me, roundId),
+            crashCashout: (me, roundId, input) => casino.crashCashout(me, roundId, input),
+            history: (me) => casino.history(me)
         },
 
         invites: {
@@ -3489,9 +3517,11 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
                     return null;
                 }
                 const report = await gramBetting.rakeReport();
+                const casinoReport = await casino.adminReport();
                 const rakeWallet = (config.tonRakeWallet ?? '') === '' ? null : tonAddressRaw(config.tonRakeWallet as string);
                 return {
                     ...report,
+                    ...casinoReport,
                     ...(rakeWallet === null ? {} : { rakeWallet: tonAddressFriendly(rakeWallet, gramNetwork) })
                 };
             },

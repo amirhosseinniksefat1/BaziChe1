@@ -76,6 +76,25 @@ export default component GramRake(props: { class?: string })
 
             <dl class="divide-y divide-line rounded-panel border border-line bg-field">
                 <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                    <dt class="text-ui-sm text-muted">{ locale.t('gram.casinoProfit') }</dt>
+                    <dd class={ () => `text-ui-lg font-bold ${ (nanoOf(held?.casinoProfitNano) ?? 0n) < 0n ? 'text-danger' : 'text-text' }` }><span class="tally">{ gramOf(held?.casinoProfitNano ?? '0') }</span> GRAM</dd>
+                </div>
+                <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                    <dt class="text-ui-sm text-muted">{ locale.t('gram.casinoRounds') }</dt>
+                    <dd class="text-ui-md font-semibold text-text"><span class="tally">{ held?.casinoRounds ?? 0 }</span></dd>
+                </div>
+                <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                    <dt class="text-ui-sm text-muted">{ locale.t('gram.casinoWagered') }</dt>
+                    <dd class="text-ui-md font-semibold text-text"><span class="tally">{ gramOf(held?.casinoWageredNano ?? '0') }</span> GRAM</dd>
+                </div>
+                <div class="flex items-baseline justify-between gap-3 px-4 py-3">
+                    <dt class="text-ui-sm text-muted">{ locale.t('gram.casinoPayout') }</dt>
+                    <dd class="text-ui-md font-semibold text-text"><span class="tally">{ gramOf(held?.casinoPayoutNano ?? '0') }</span> GRAM</dd>
+                </div>
+            </dl>
+
+            <dl class="divide-y divide-line rounded-panel border border-line bg-field">
+                <div class="flex items-baseline justify-between gap-3 px-4 py-3">
                     <dt class="text-ui-sm text-muted">{ locale.t('gram.moneyHouse') }</dt>
                     <dd class="text-ui-md font-semibold text-text">
                         <Show when={ held?.houseBalanceNano !== undefined }>

@@ -130,6 +130,21 @@ import type {
     AdminGramRake,
     AdminGramGrant,
     AdminGramGrantInput,
+    CasinoState,
+    CasinoClientSeed,
+    CasinoClientSeedInput,
+    CasinoSlots,
+    CasinoSlotsInput,
+    CasinoRoulette,
+    CasinoRouletteInput,
+    CasinoBlackjack,
+    CasinoBlackjackInput,
+    CasinoBlackjackActionInput,
+    CasinoCrash,
+    CasinoCrashStart,
+    CasinoCrashInput,
+    CasinoCrashCashoutInput,
+    CasinoHistory,
     StakeCurrency
 } from './schemas.ts';
 import type { Infer } from '@azerothjs/schema';
@@ -1187,6 +1202,32 @@ export interface GramPort
     noteClientDiagnostic(diagnostic: GramClientDiagnostic): void;
 }
 
+export interface CasinoPort
+{
+    /** Balances, bet limits and the next round's seed hash. A guest (Telegram) session may read it, like Gram. */
+    state(me: string): Promise<CasinoState>;
+
+    /** Sets the player's client seed for coming rounds; the server seed hash does not move. */
+    setClientSeed(me: string, input: CasinoClientSeedInput): Promise<CasinoClientSeed>;
+
+    slots(me: string, input: CasinoSlotsInput): Promise<CasinoSlots>;
+
+    roulette(me: string, input: CasinoRouletteInput): Promise<CasinoRoulette>;
+
+    blackjack(me: string, input: CasinoBlackjackInput): Promise<CasinoBlackjack>;
+
+    blackjackAction(me: string, roundId: string, input: CasinoBlackjackActionInput): Promise<CasinoBlackjack>;
+
+    crash(me: string, input: CasinoCrashInput): Promise<CasinoCrashStart>;
+
+    crashState(me: string, roundId: string): Promise<CasinoCrash>;
+
+    crashCashout(me: string, roundId: string, input: CasinoCrashCashoutInput): Promise<CasinoCrash>;
+
+    /** The newest thirty rounds, newest first; reading settles whatever the clock finished. */
+    history(me: string): Promise<CasinoHistory>;
+}
+
 export interface Ports
 {
     meta: MetaPort;
@@ -1206,6 +1247,7 @@ export interface Ports
     chain: ChainPort;
     vault: VaultPort;
     gram: GramPort;
+    casino: CasinoPort;
     invites: InvitePort;
     reward: RewardPort;
     shop: ShopPort;

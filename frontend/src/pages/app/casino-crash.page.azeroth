@@ -1,0 +1,297 @@
+import { onCleanup, useHead } from 'azerothjs';
+
+import BetControls from '../../components/casino/bet-controls.component.azeroth';
+import CasinoFrame from '../../components/casino/casino-frame.component.azeroth';
+import FairnessPanel from '../../components/casino/fairness-panel.component.azeroth';
+import ResultBanner from '../../components/casino/result-banner.component.azeroth';
+import Button from '../../components/ui/button.component.azeroth';
+import Input from '../../components/ui/input.component.azeroth';
+import Panel from '../../components/ui/panel.component.azeroth';
+import {
+    betProblem,
+    casinoApi,
+    casinoRefusalKey,
+    casinoRequestId,
+    crashMultiplierBps,
+    multiplierText,
+    type CrashState
+} from '../../lib/casino.ts';
+import { gramOf, parseGram } from '../../lib/gram.ts';
+import { useCasino } from '../../stores/casino.store.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+import { useToasts } from '../../stores/toasts.store.ts';
+import '../../locales/casino-catalogue.ts';
+
+export default component CasinoCrashPage()
+{
+    const locale = useLocale();
+    const casino = useCasino();
+    const toasts = useToasts();
+
+    useHead({ title: () => locale.t('casino.crash.title') });
+
+    state amount = '0.1';
+
+    state auto = '';
+
+    state busy = false;
+
+    state running = false;
+
+    state shownBps = 10_000;
+
+    state result: CrashState | null = null;
+
+    let roundId: string | null = null;
+    let startedAtMs = 0;
+    let growthPerMs = 0;
+    let frame = 0;
+    let poller: ReturnType<typeof setInterval> | null = null;
+    let alive = true;
+
+    derived held = casino.state();
+
+    derived bet = parseGram(amount);
+
+    derived problem = betProblem(bet, held);
+
+    derived autoBps = auto.trim() === ''
+        ? undefined
+        : Math.round(Number(auto.replace(',', '.')) * 10_000);
+
+    derived autoBad = autoBps !== undefined && (!Number.isFinite(autoBps) || autoBps <= 10_000);
+
+    derived crashed = result !== null && result.status === 'crashed';
+
+    derived cashed = result !== null && result.status === 'cashed';
+
+    /** The climb as an SVG path: time across, log multiplier up. */
+    derived curve = (() =>
+    {
+        const top = Math.max(shownBps, 20_000);
+        const points: string[] = [];
+        for (let at = 0; at <= 24; at += 1)
+        {
+            const share = at / 24;
+            const bps = 10_000 * Math.pow(shownBps / 10_000, share);
+            const x = share * 100;
+            const y = 38 - (Math.log(bps / 10_000) / Math.log(top / 10_000)) * 34;
+            points.push(`${ at === 0 ? 'M' : 'L' }${ x.toFixed(1) } ${ Math.max(2, y).toFixed(1) }`);
+        }
+        return points.join(' ');
+    })();
+
+    const stop = () =>
+    {
+        cancelAnimationFrame(frame);
+        if (poller !== null)
+        {
+            clearInterval(poller);
+            poller = null;
+        }
+    };
+
+    const finish = (answer: CrashState) =>
+    {
+        stop();
+        running = false;
+        result = answer;
+        shownBps = answer.status === 'crashed'
+            ? answer.crashPointBps ?? answer.multiplierBps
+            : answer.multiplierBps;
+        casino.adopt(answer.balanceNano, answer.bonusNano, answer.fairness);
+        void casino.loadHistory();
+    };
+
+    const tick = () =>
+    {
+        if (!running || !alive)
+        {
+            return;
+        }
+        // The clock only paints the number; whether the round is still alive
+        // is the server's word, polled below, so clock skew can never cash
+        // a round out early or keep a crashed one climbing.
+        shownBps = crashMultiplierBps(growthPerMs, Date.now() - startedAtMs);
+        frame = requestAnimationFrame(tick);
+    };
+
+    const poll = async () =>
+    {
+        if (roundId === null || !running)
+        {
+            return;
+        }
+        try
+        {
+            const answer = await casinoApi.crashState(roundId);
+            if (!alive)
+            {
+                return;
+            }
+            if (answer.status !== 'running')
+            {
+                finish(answer);
+            }
+            else
+            {
+                casino.adopt(answer.balanceNano, answer.bonusNano);
+            }
+        }
+        catch
+        {
+            // A missed poll is not a crash; the next one settles it.
+        }
+    };
+
+    const start = async () =>
+    {
+        if (busy || running || bet === null || problem !== null || autoBad)
+        {
+            return;
+        }
+        busy = true;
+        result = null;
+        shownBps = 10_000;
+        try
+        {
+            const answer = await casinoApi.crashStart(bet.toString(), casinoRequestId(), autoBps);
+            roundId = answer.roundId;
+            startedAtMs = answer.startedAtMs;
+            growthPerMs = answer.growthPerMs;
+            casino.adopt(answer.balanceNano, answer.bonusNano);
+            running = true;
+            frame = requestAnimationFrame(tick);
+            poller = setInterval(() => void poll(), 250);
+        }
+        catch (error)
+        {
+            toasts.show({ kind: 'error', text: locale.t(casinoRefusalKey(error)) });
+        }
+        finally
+        {
+            busy = false;
+        }
+    };
+
+    const cashout = async () =>
+    {
+        if (busy || !running || roundId === null)
+        {
+            return;
+        }
+        busy = true;
+        try
+        {
+            const answer = await casinoApi.crashCashout(roundId, casinoRequestId());
+            if (answer.status !== 'running')
+            {
+                finish(answer);
+            }
+        }
+        catch (error)
+        {
+            toasts.show({ kind: 'error', text: locale.t(casinoRefusalKey(error)) });
+            void poll();
+        }
+        finally
+        {
+            busy = false;
+        }
+    };
+
+    onCleanup(() =>
+    {
+        alive = false;
+        stop();
+    });
+
+    <CasinoFrame title={ locale.t('casino.crash.title') } lead={ locale.t('casino.crash.lead') }>
+        <Panel
+            pad="md"
+            class="overflow-hidden bg-[radial-gradient(120%_140%_at_50%_0%,color-mix(in_oklab,var(--madder)_12%,var(--field)),var(--field))]"
+            label={ locale.t('casino.crash.title') }
+        >
+            <p
+                class={ () => [
+                    'tally text-center text-[3.5rem] font-black leading-none',
+                    crashed ? 'text-danger' : cashed ? 'text-win' : running ? 'text-text' : 'text-faint'
+                ].join(' ') }
+                dir="ltr"
+                role="status"
+                aria-live="off"
+            >
+                { multiplierText(shownBps) }
+            </p>
+            <svg viewBox="0 0 100 40" class="mt-4 h-28 w-full" preserveAspectRatio="none" aria-hidden="true" dir="ltr">
+                <path d={ curve } fill="none" stroke={ crashed ? 'var(--danger)' : cashed ? 'var(--win)' : 'var(--accent)' } stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+            <Show when={ !running && result === null }>
+                <p class="mt-2 text-center text-ui-sm text-muted">{ locale.t('casino.crash.waiting') }</p>
+            </Show>
+        </Panel>
+
+        <Show when={ result !== null }>
+            { () =>
+                <ResultBanner
+                    won={ cashed }
+                    text={ cashed
+                        ? locale.t('casino.crash.cashed', { multiplier: multiplierText(result!.multiplierBps) })
+                        : locale.t('casino.crash.crashed', { multiplier: multiplierText(result!.crashPointBps ?? result!.multiplierBps) }) }
+                    detail={ locale.t('casino.result.payout', { amount: gramOf(result!.payoutNano) }) }
+                />
+            }
+        </Show>
+
+        <Show
+            when={ running }
+            fallback={
+                <div class="flex flex-col gap-4">
+                    <BetControls
+                        amount={ amount }
+                        onAmount={ (value) => amount = value }
+                        minNano={ held?.minBetNano ?? '0' }
+                        maxNano={ held?.maxBetNano ?? '0' }
+                        disabled={ busy }
+                    />
+                    <div class="flex flex-col gap-1.5">
+                        <span class="text-ui-sm font-semibold text-text">{ locale.t('casino.crash.auto') }</span>
+                        <Input
+                            value={ auto }
+                            onInput={ (value) => auto = value }
+                            inputmode="decimal"
+                            placeholder="2.00"
+                            label={ locale.t('casino.crash.auto') }
+                            invalid={ autoBad }
+                            disabled={ busy }
+                        />
+                        <p class="text-ui-xs text-faint">
+                            { autoBad ? locale.t('casino.crash.autoInvalid') : locale.t('casino.crash.autoHint') }
+                        </p>
+                    </div>
+                    <Button
+                        variant="primary"
+                        size="lg"
+                        block
+                        loading={ busy }
+                        disabled={ problem !== null || autoBad }
+                        onClick={ () => void start() }
+                    >
+                        { locale.t('casino.crash.start') }
+                    </Button>
+                    <Show when={ problem !== null && held !== null }>
+                        { () => <p class="text-center text-ui-sm text-muted">{ locale.t(casinoRefusalKey(problem)) }</p> }
+                    </Show>
+                </div>
+            }
+        >
+            { () =>
+                <Button variant="live" size="lg" block loading={ busy } onClick={ () => void cashout() }>
+                    { locale.t('casino.crash.cashout') } · { multiplierText(shownBps) }
+                </Button>
+            }
+        </Show>
+
+        <FairnessPanel />
+    </CasinoFrame>
+}

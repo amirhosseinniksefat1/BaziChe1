@@ -1,0 +1,339 @@
+import { useHead } from 'azerothjs';
+
+import BetControls from '../../components/casino/bet-controls.component.azeroth';
+import CasinoFrame from '../../components/casino/casino-frame.component.azeroth';
+import FairnessPanel from '../../components/casino/fairness-panel.component.azeroth';
+import ResultBanner from '../../components/casino/result-banner.component.azeroth';
+import Button from '../../components/ui/button.component.azeroth';
+import Panel from '../../components/ui/panel.component.azeroth';
+import {
+    ROULETTE_WHEEL,
+    betProblem,
+    casinoApi,
+    casinoRefusalKey,
+    casinoRequestId,
+    mergeRouletteBets,
+    multiplierText,
+    rouletteBetWins,
+    rouletteColor,
+    rouletteReturnBps,
+    totalBetNano,
+    type RouletteBet,
+    type RouletteBetType,
+    type RouletteResult
+} from '../../lib/casino.ts';
+import { gramOf, parseGram } from '../../lib/gram.ts';
+import type { MessageKey } from '../../locales/en.ts';
+import { useCasino } from '../../stores/casino.store.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+import { useToasts } from '../../stores/toasts.store.ts';
+import '../../locales/casino-catalogue.ts';
+
+/** Board rows, top to bottom, as a real table prints them. */
+const ROWS: readonly (readonly number[])[] = [
+    Array.from({ length: 12 }, (_, at) => at * 3 + 3),
+    Array.from({ length: 12 }, (_, at) => at * 3 + 2),
+    Array.from({ length: 12 }, (_, at) => at * 3 + 1)
+];
+
+const COLUMN_BETS: readonly RouletteBetType[] = ['column3', 'column2', 'column1'];
+
+interface BoardCell
+{
+    key: string;
+    pocket: number | null;
+    column: RouletteBetType | null;
+}
+
+/** The number grid flattened row by row, each row ending in its column bet. */
+const CELLS: BoardCell[] = ROWS.flatMap((row, rowAt) => [
+    ...row.map((pocket) => ({ key: `n${ pocket }`, pocket, column: null })),
+    { key: COLUMN_BETS[rowAt], pocket: null, column: COLUMN_BETS[rowAt] }
+]);
+
+const DOZENS: readonly { type: RouletteBetType; key: MessageKey }[] = [
+    { type: 'dozen1', key: 'casino.roulette.dozen1' },
+    { type: 'dozen2', key: 'casino.roulette.dozen2' },
+    { type: 'dozen3', key: 'casino.roulette.dozen3' }
+];
+
+const OUTSIDE: readonly { type: RouletteBetType; key: MessageKey; tone: string }[] = [
+    { type: 'low', key: 'casino.roulette.low', tone: 'bg-raised text-text' },
+    { type: 'even', key: 'casino.roulette.even', tone: 'bg-raised text-text' },
+    { type: 'red', key: 'casino.roulette.red', tone: 'bg-danger-fill text-accent-ink' },
+    { type: 'black', key: 'casino.roulette.black', tone: 'bg-sunk text-text' },
+    { type: 'odd', key: 'casino.roulette.odd', tone: 'bg-raised text-text' },
+    { type: 'high', key: 'casino.roulette.high', tone: 'bg-raised text-text' }
+];
+
+export default component CasinoRoulettePage()
+{
+    const locale = useLocale();
+    const casino = useCasino();
+    const toasts = useToasts();
+
+    useHead({ title: () => locale.t('casino.roulette.title') });
+
+    state chip = '0.1';
+
+    state placed: RouletteBet[] = [];
+
+    state spinning = false;
+
+    state rotation = 0;
+
+    state result: RouletteResult | null = null;
+
+    derived held = casino.state();
+
+    derived merged = mergeRouletteBets(placed);
+
+    derived total = totalBetNano(placed);
+
+    derived problem = placed.length === 0 ? null : betProblem(total, held);
+
+    derived chipNano = parseGram(chip);
+
+    derived won = result !== null && BigInt(result.payoutNano || '0') > 0n;
+
+    const spotAmount = (type: RouletteBetType, number?: number) =>
+        merged
+            .filter((bet) => bet.type === type && bet.number === number)
+            .reduce((sum, bet) => sum + BigInt(bet.amountNano), 0n);
+
+    const place = (type: RouletteBetType, number?: number) =>
+    {
+        if (spinning || chipNano === null)
+        {
+            return;
+        }
+        if (result !== null)
+        {
+            placed = [];
+            result = null;
+        }
+        placed = [...placed, { type, ...(number === undefined ? {} : { number }), amountNano: chipNano.toString() }];
+    };
+
+    const pocketTone = (pocket: number) =>
+        rouletteColor(pocket) === 'red'
+            ? 'bg-danger-fill text-accent-ink'
+            : rouletteColor(pocket) === 'green'
+                ? 'bg-live text-bright-ink'
+                : 'bg-sunk text-text';
+
+    const betName = (bet: RouletteBet): string =>
+    {
+        if (bet.type === 'straight')
+        {
+            return locale.t('casino.roulette.straight', { number: bet.number ?? 0 });
+        }
+        const outside = OUTSIDE.find((one) => one.type === bet.type);
+        if (outside !== undefined)
+        {
+            return locale.t(outside.key);
+        }
+        const dozen = DOZENS.find((one) => one.type === bet.type);
+        return dozen !== undefined ? locale.t(dozen.key) : locale.t('casino.roulette.column');
+    };
+
+    const spin = async () =>
+    {
+        if (spinning || placed.length === 0 || problem !== null)
+        {
+            return;
+        }
+        spinning = true;
+        result = null;
+        try
+        {
+            const answer = await casinoApi.roulette(merged, casinoRequestId());
+            const at = ROULETTE_WHEEL.indexOf(answer.pocket);
+            const step = 360 / ROULETTE_WHEEL.length;
+            const target = -at * step;
+            const current = ((rotation % 360) + 360) % 360;
+            const wanted = ((target % 360) + 360) % 360;
+            rotation = rotation + 5 * 360 + ((wanted - current + 360) % 360);
+            await new Promise((resolve) => setTimeout(resolve, 3600));
+            result = answer;
+            casino.adopt(answer.balanceNano, answer.bonusNano, answer.fairness);
+            void casino.loadHistory();
+        }
+        catch (error)
+        {
+            toasts.show({ kind: 'error', text: locale.t(casinoRefusalKey(error)) });
+        }
+        finally
+        {
+            spinning = false;
+        }
+    };
+
+    <CasinoFrame title={ locale.t('casino.roulette.title') } lead={ locale.t('casino.roulette.lead') } wide>
+        <Panel pad="md" label={ locale.t('casino.roulette.title') }>
+            <div class="relative mx-auto h-56 w-56" dir="ltr">
+                <span class="absolute left-1/2 top-0 z-10 -translate-x-1/2 text-gold" aria-hidden="true">▼</span>
+                <div
+                    class="absolute inset-0 rounded-full border-4 border-line-strong bg-sunk shadow-2 will-change-transform"
+                    style={ `transform: rotate(${ rotation }deg); transition: transform 3.5s cubic-bezier(0.12, 0.8, 0.16, 1)` }
+                    aria-hidden="true"
+                >
+                    <For each={ [...ROULETTE_WHEEL] } key={ (pocket) => pocket } let={ pocket } index={ at }>
+                        <span
+                            class={ `absolute left-1/2 top-1/2 flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold ${ pocketTone(pocket) }` }
+                            style={ `transform: translate(-50%, -50%) rotate(${ at * (360 / ROULETTE_WHEEL.length) }deg) translateY(-92px) rotate(${ -at * (360 / ROULETTE_WHEEL.length) }deg)` }
+                        >
+                            { pocket }
+                        </span>
+                    </For>
+                    <span class="absolute left-1/2 top-1/2 flex h-20 w-20 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-field text-ui-2xl font-black text-gold">
+                        { result === null ? '·' : result.pocket }
+                    </span>
+                </div>
+            </div>
+            <Show when={ result !== null }>
+                { () =>
+                    <p class="mt-3 text-center text-ui-md font-semibold text-text" role="status">
+                        { locale.t('casino.roulette.pocket', { number: result!.pocket }) }
+                        {' · '}
+                        { locale.t(`casino.roulette.${ result!.color }` as MessageKey) }
+                    </p>
+                }
+            </Show>
+        </Panel>
+
+        <Show when={ result !== null }>
+            { () =>
+                <ResultBanner
+                    won={ won }
+                    text={ won
+                        ? locale.t('casino.result.win', { amount: gramOf(result!.payoutNano) })
+                        : locale.t('casino.result.lose') }
+                    detail={ `${ locale.t('casino.result.totalBet', { amount: gramOf(result!.totalBetNano) }) } · ${ locale.t('casino.result.payout', { amount: gramOf(result!.payoutNano) }) }` }
+                />
+            }
+        </Show>
+
+        <BetControls
+            amount={ chip }
+            onAmount={ (value) => chip = value }
+            minNano={ held?.minBetNano ?? '0' }
+            maxNano={ held?.maxBetNano ?? '0' }
+            disabled={ spinning }
+            labelKey="casino.roulette.chip"
+        />
+
+        <div class="overflow-x-auto rounded-panel border border-line bg-field p-2" dir="ltr">
+            <div class="grid min-w-[34rem] grid-cols-[2.5rem_repeat(12,1fr)_3rem] gap-1">
+                <button
+                    type="button"
+                    class={ `relative row-span-3 flex cursor-pointer items-center justify-center rounded-tile text-ui-md font-bold transition active:scale-95 ${ pocketTone(0) } ${ result?.pocket === 0 ? 'ring-2 ring-gold' : '' }` }
+                    aria-label={ locale.t('casino.roulette.straight', { number: 0 }) }
+                    onClick={ () => place('straight', 0) }
+                >
+                    0
+                    <Show when={ spotAmount('straight', 0) > 0n }>
+                        { () => <span class="absolute -top-1.5 -end-1.5 rounded-full bg-gold px-1 text-[10px] font-bold text-bright-ink">{ gramOf(spotAmount('straight', 0)) }</span> }
+                    </Show>
+                </button>
+                <For each={ CELLS } key={ (cell) => cell.key } let={ cell }>
+                    <button
+                        type="button"
+                        class={ () => cell.pocket !== null
+                            ? `relative flex h-11 cursor-pointer items-center justify-center rounded-tile text-ui-sm font-bold transition active:scale-95 ${ pocketTone(cell.pocket) } ${ result?.pocket === cell.pocket ? 'ring-2 ring-gold' : '' }`
+                            : 'relative flex h-11 cursor-pointer items-center justify-center rounded-tile bg-raised text-ui-xs font-semibold text-muted transition hover:text-text active:scale-95' }
+                        aria-label={ cell.pocket !== null
+                            ? locale.t('casino.roulette.straight', { number: cell.pocket })
+                            : locale.t('casino.roulette.column') }
+                        onClick={ () => cell.pocket !== null ? place('straight', cell.pocket) : place(cell.column!) }
+                    >
+                        { cell.pocket !== null ? cell.pocket : locale.t('casino.roulette.column') }
+                        <Show when={ spotAmount(cell.pocket !== null ? 'straight' : cell.column!, cell.pocket ?? undefined) > 0n }>
+                            { () => <span class="absolute -top-1.5 -end-1.5 z-10 rounded-full bg-gold px-1 text-[10px] font-bold text-bright-ink">{ gramOf(spotAmount(cell.pocket !== null ? 'straight' : cell.column!, cell.pocket ?? undefined)) }</span> }
+                        </Show>
+                    </button>
+                </For>
+                <span aria-hidden="true"></span>
+                <For each={ [...DOZENS] } key={ (dozen) => dozen.type } let={ dozen }>
+                    <button
+                        type="button"
+                        class="relative col-span-4 flex h-10 cursor-pointer items-center justify-center rounded-tile bg-raised text-ui-sm font-semibold text-text transition hover:bg-lifted active:scale-95"
+                        onClick={ () => place(dozen.type) }
+                    >
+                        { locale.t(dozen.key) }
+                        <Show when={ spotAmount(dozen.type) > 0n }>
+                            { () => <span class="absolute -top-1.5 -end-1.5 z-10 rounded-full bg-gold px-1 text-[10px] font-bold text-bright-ink">{ gramOf(spotAmount(dozen.type)) }</span> }
+                        </Show>
+                    </button>
+                </For>
+                <span aria-hidden="true"></span>
+                <span aria-hidden="true"></span>
+                <For each={ [...OUTSIDE] } key={ (one) => one.type } let={ one }>
+                    <button
+                        type="button"
+                        class={ `relative col-span-2 flex h-10 cursor-pointer items-center justify-center rounded-tile text-ui-sm font-semibold transition active:scale-95 ${ one.tone }` }
+                        onClick={ () => place(one.type) }
+                    >
+                        { locale.t(one.key) }
+                        <Show when={ spotAmount(one.type) > 0n }>
+                            { () => <span class="absolute -top-1.5 -end-1.5 z-10 rounded-full bg-gold px-1 text-[10px] font-bold text-bright-ink">{ gramOf(spotAmount(one.type)) }</span> }
+                        </Show>
+                    </button>
+                </For>
+                <span aria-hidden="true"></span>
+            </div>
+        </div>
+
+        <Panel section stack="md" labelledBy="roulette-placed">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="roulette-placed" class="text-ui-lg font-semibold text-text">{ locale.t('casino.roulette.placed') }</h2>
+                <span class="tally text-ui-md font-bold text-text">
+                    { locale.t('casino.result.totalBet', { amount: gramOf(total) }) }
+                </span>
+            </div>
+            <Show
+                when={ merged.length > 0 }
+                fallback={ <p class="text-ui-sm text-muted">{ locale.t('casino.roulette.empty') }</p> }
+            >
+                { () =>
+                    <ul class="divide-y divide-line">
+                        <For each={ merged } key={ (bet) => `${ bet.type }:${ bet.number ?? '' }` } let={ bet }>
+                            <li class="flex items-baseline justify-between gap-3 py-2 text-ui-sm">
+                                <span class={ () => result !== null && rouletteBetWins(bet, result.pocket) ? 'font-semibold text-win' : 'text-text' }>
+                                    { betName(bet) }
+                                    <span class="text-faint"> · { multiplierText(rouletteReturnBps(bet.type)) }</span>
+                                </span>
+                                <span class="tally font-semibold text-text">{ gramOf(bet.amountNano) } GRAM</span>
+                            </li>
+                        </For>
+                    </ul>
+                }
+            </Show>
+            <div class="flex flex-wrap gap-2">
+                <Button
+                    variant="primary"
+                    size="lg"
+                    class="flex-1"
+                    loading={ spinning }
+                    disabled={ placed.length === 0 || problem !== null }
+                    onClick={ () => void spin() }
+                >
+                    { locale.t(spinning ? 'casino.roulette.spinning' : 'casino.roulette.spin') }
+                </Button>
+                <Button
+                    variant="outline"
+                    size="lg"
+                    disabled={ spinning || placed.length === 0 }
+                    onClick={ () => { placed = []; result = null; } }
+                >
+                    { locale.t('casino.roulette.clear') }
+                </Button>
+            </div>
+            <Show when={ problem !== null && held !== null }>
+                { () => <p class="text-center text-ui-sm text-muted">{ locale.t(casinoRefusalKey(problem)) }</p> }
+            </Show>
+        </Panel>
+
+        <FairnessPanel />
+    </CasinoFrame>
+}

@@ -632,6 +632,14 @@ export const adminGramRake = object({
     houseBalanceAt: string().optional(),
     surplusNano: string().optional(),
     rakeWallet: string().optional(),
+
+    /** House-banked casino totals: `house:casino` real P&L (positive is house profit), rounds, wagered, paid out, and open rounds with their reserved net exposure. Optional so older answers still parse. */
+    casinoProfitNano: string().optional(),
+    casinoRounds: number().optional(),
+    casinoWageredNano: string().optional(),
+    casinoPayoutNano: string().optional(),
+    casinoOpenRounds: number().optional(),
+    casinoOpenExposureNano: string().optional(),
     entries: array(object({
         amountNano: string(),
         betId: string(),
@@ -673,6 +681,258 @@ export const adminGramGrant = object({
 });
 
 export type AdminGramGrant = Infer<typeof adminGramGrant>;
+
+/**
+ * The house-banked casino: slots, roulette, blackjack and crash against
+ * the Gram balance, bonus-first. Amounts are nanoGram decimal strings;
+ * multipliers are basis points, 10000 = 1.00x, and every payout is the
+ * total returned, stake included. A bet's `requestId` is the client's
+ * uuid for that bet: sending it again answers the same round instead of
+ * debiting twice.
+ *
+ * Fairness: `serverSeedHash` in the state is the SHA-256 of the next
+ * round's server seed (its UTF-8 hex text), shown before play. A round
+ * consumes that seed, a fresh one replaces it, and the consumed seed is
+ * revealed in `fairness.serverSeed` once the round settles - for
+ * blackjack and crash it is null while the round is open. The round's
+ * randomness is HMAC-SHA256 keyed with the seed over
+ * `clientSeed:nonce:game` (further blocks append `:1`, `:2`, ...),
+ * integers rejection-sampled from big-endian words. The nonce counts
+ * rounds dealt from the seed; per-round rotation keeps it at 0.
+ */
+export const casinoState = object({
+    /** False while no house wallet is configured: the casino is closed. */
+    available: boolean(),
+    balanceNano: string(),
+    bonusNano: string(),
+    minBetNano: string(),
+    maxBetNano: string(),
+    maxPayoutNano: string(),
+    serverSeedHash: string(),
+    clientSeed: string(),
+    nonce: number({ int: true, min: 0 })
+});
+
+export type CasinoState = Infer<typeof casinoState>;
+
+export const casinoClientSeedInput = object({
+    clientSeed: string({ min: 1, max: 64, pattern: /^[A-Za-z0-9_-]+$/ })
+});
+
+export type CasinoClientSeedInput = Infer<typeof casinoClientSeedInput>;
+
+export const casinoClientSeed = object({
+    clientSeed: string(),
+    serverSeedHash: string(),
+    nonce: number({ int: true, min: 0 })
+});
+
+export type CasinoClientSeed = Infer<typeof casinoClientSeed>;
+
+const casinoFairness = object({
+    serverSeedHash: string(),
+    serverSeed: string().nullable(),
+    clientSeed: string(),
+    nonce: number({ int: true, min: 0 })
+});
+
+const casinoRevealedFairness = object({
+    serverSeedHash: string(),
+    serverSeed: string(),
+    clientSeed: string(),
+    nonce: number({ int: true, min: 0 })
+});
+
+const casinoBetInput = object({
+    betNano: string({ max: 24, pattern: /^[0-9]+$/ }),
+    requestId: string({ min: 1, max: 64, pattern: /^[A-Za-z0-9_-]+$/ })
+});
+
+export const casinoSlotsInput = casinoBetInput;
+
+export type CasinoSlotsInput = Infer<typeof casinoSlotsInput>;
+
+/**
+ * Slots: three reels of symbols 0..5 (weights 28,25,20,14,8,5 on every
+ * reel). Exactly two of a symbol returns 1,1,2,2,3,5x by symbol; three
+ * returns 3,5,8,13,18,20x. Exact RTP 94.7091%.
+ */
+export const casinoSlots = object({
+    roundId: string(),
+    reels: array(number({ int: true, min: 0, max: 5 }), { min: 3, max: 3 }),
+    multiplierBps: number({ int: true, min: 0 }),
+    payoutNano: string(),
+    balanceNano: string(),
+    bonusNano: string(),
+    fairness: casinoRevealedFairness
+});
+
+export type CasinoSlots = Infer<typeof casinoSlots>;
+
+export const casinoRouletteInput = object({
+    bets: array(object({
+        type: enumOf([
+            'red', 'black', 'odd', 'even', 'low', 'high',
+            'dozen1', 'dozen2', 'dozen3',
+            'column1', 'column2', 'column3',
+            'straight'
+        ]),
+        number: number({ int: true, min: 0, max: 36 }).optional(),
+        amountNano: string({ max: 24, pattern: /^[0-9]+$/ })
+    }), { min: 1, max: 20 }),
+    requestId: string({ min: 1, max: 64, pattern: /^[A-Za-z0-9_-]+$/ })
+});
+
+export type CasinoRouletteInput = Infer<typeof casinoRouletteInput>;
+
+/** European roulette, one zero: even-money 2x, dozens/columns 3x, straight 36x, all stake included. RTP 36/37. */
+export const casinoRoulette = object({
+    roundId: string(),
+    pocket: number({ int: true, min: 0, max: 36 }),
+    color: enumOf(['red', 'black', 'green']),
+    totalBetNano: string(),
+    payoutNano: string(),
+    balanceNano: string(),
+    bonusNano: string(),
+    fairness: casinoRevealedFairness
+});
+
+export type CasinoRoulette = Infer<typeof casinoRoulette>;
+
+export const casinoBlackjackInput = casinoBetInput;
+
+export type CasinoBlackjackInput = Infer<typeof casinoBlackjackInput>;
+
+export const casinoBlackjackActionInput = object({
+    action: enumOf(['hit', 'stand', 'double', 'split']),
+    requestId: string({ min: 1, max: 64, pattern: /^[A-Za-z0-9_-]+$/ })
+});
+
+export type CasinoBlackjackActionInput = Infer<typeof casinoBlackjackActionInput>;
+
+const casinoCard = object({
+    rank: number({ int: true, min: 1, max: 13 }),
+    suit: number({ int: true, min: 0, max: 3 })
+});
+
+const casinoBlackjackHand = object({
+    cards: array(casinoCard),
+    total: number({ int: true, min: 0 }),
+    soft: boolean(),
+    betNano: string(),
+    status: enumOf(['playing', 'stood', 'bust', 'blackjack', 'doubled']),
+    outcome: enumOf(['win', 'lose', 'push', 'blackjack']).optional()
+});
+
+/**
+ * Blackjack: dealer stands on all 17s, blackjack pays 3:2, double on any
+ * first two cards (also after a split), one split of an equal-value
+ * pair, split aces take one card each, no insurance or surrender, the
+ * dealer peeks. While playing, the dealer's hole card is null and
+ * `dealer.total` is the up-card alone; `activeHand` indexes the hand in
+ * play (the last hand once settled). A hand untouched for an hour
+ * auto-stands on the next state or history read.
+ */
+export const casinoBlackjack = object({
+    roundId: string(),
+    status: enumOf(['playing', 'settled']),
+    playerHands: array(casinoBlackjackHand),
+    activeHand: number({ int: true, min: 0 }),
+    dealer: object({
+        cards: array(casinoCard.nullable()),
+        total: number({ int: true, min: 0 })
+    }),
+    payoutNano: string(),
+    balanceNano: string(),
+    bonusNano: string(),
+    fairness: casinoFairness
+});
+
+export type CasinoBlackjack = Infer<typeof casinoBlackjack>;
+
+export const casinoCrashInput = object({
+    betNano: string({ max: 24, pattern: /^[0-9]+$/ }),
+    requestId: string({ min: 1, max: 64, pattern: /^[A-Za-z0-9_-]+$/ }),
+    autoCashoutBps: number({ int: true, min: 10_000, max: 100_000_000 }).nullable().optional()
+});
+
+export type CasinoCrashInput = Infer<typeof casinoCrashInput>;
+
+/**
+ * Crash: the multiplier grows as exp(growthPerMs * elapsed) from
+ * `startedAtMs` on the server clock. The crash point is
+ * max(1.00x, 0.97 / (1 - u)) for u uniform from the fair stream - 3%
+ * instant crashes, 97% RTP - truncated so the payout cap and house
+ * cover hold. Cashing at or past the crash point loses.
+ */
+export const casinoCrashStart = object({
+    roundId: string(),
+    status: enumOf(['running', 'cashed', 'crashed']),
+    startedAtMs: number(),
+    growthPerMs: number(),
+    serverSeedHash: string(),
+    clientSeed: string(),
+    nonce: number({ int: true, min: 0 }),
+    balanceNano: string(),
+    bonusNano: string()
+});
+
+export type CasinoCrashStart = Infer<typeof casinoCrashStart>;
+
+export const casinoCrash = object({
+    roundId: string(),
+    status: enumOf(['running', 'cashed', 'crashed']),
+    multiplierBps: number({ int: true, min: 0 }),
+    crashPointBps: number({ int: true, min: 0 }).nullable(),
+    payoutNano: string(),
+    startedAtMs: number(),
+    growthPerMs: number(),
+    fairness: casinoFairness,
+    balanceNano: string(),
+    bonusNano: string()
+});
+
+export type CasinoCrash = Infer<typeof casinoCrash>;
+
+export const casinoCrashCashoutInput = object({
+    requestId: string({ min: 1, max: 64, pattern: /^[A-Za-z0-9_-]+$/ })
+});
+
+export type CasinoCrashCashoutInput = Infer<typeof casinoCrashCashoutInput>;
+
+const casinoHistoryDetail = object({
+    reels: array(number({ int: true, min: 0, max: 5 })).optional(),
+    multiplierBps: number({ int: true, min: 0 }).optional(),
+    pocket: number({ int: true, min: 0, max: 36 }).optional(),
+    color: enumOf(['red', 'black', 'green']).optional(),
+    bets: array(object({
+        type: string(),
+        number: number({ int: true, min: 0, max: 36 }).optional(),
+        amountNano: string()
+    })).optional(),
+    playerHands: array(casinoBlackjackHand).optional(),
+    dealerCards: array(casinoCard.nullable()).optional(),
+    dealerTotal: number({ int: true, min: 0 }).optional(),
+    startedAtMs: number().optional(),
+    crashPointBps: number({ int: true, min: 0 }).nullable().optional(),
+    autoCashoutBps: number({ int: true, min: 0 }).nullable().optional(),
+    cashedMultiplierBps: number({ int: true, min: 0 }).optional(),
+    fairness: casinoFairness.optional()
+});
+
+export const casinoHistory = object({
+    rounds: array(object({
+        roundId: string(),
+        game: enumOf(['slots', 'roulette', 'blackjack', 'crash']),
+        betNano: string(),
+        payoutNano: string(),
+        status: enumOf(['settled', 'playing', 'running', 'cashed', 'crashed']),
+        createdAt: string(),
+        detail: casinoHistoryDetail
+    }))
+});
+
+export type CasinoHistory = Infer<typeof casinoHistory>;
 
 export const walletSignIn = object({
     address: string(),

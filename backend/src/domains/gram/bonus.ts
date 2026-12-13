@@ -119,8 +119,11 @@ export async function bonusProgress(
             exists (select 1 from gram_ledger open_bet
                      where open_bet.network = $1 and open_bet.account_key = $3
                        and open_bet.kind = 'bet' and open_bet.status = 'posted' and open_bet.delta_nano < 0
-                       and open_bet.reference in (select id::text from gram_bets
-                                                   where state = 'open' and network = $1)) as open_bonus_bet
+                       and (open_bet.reference in (select id::text from gram_bets
+                                                   where state = 'open' and network = $1)
+                            or open_bet.reference in (select id::text from casino_rounds
+                                                       where status in ('playing', 'running')
+                                                         and network = $1))) as open_bonus_bet
            from gram_ledger
           where network = $1 and account_key in ($2, $3) and status = 'posted'`,
         [network, userAccount(userId), bonusAccount(userId)]

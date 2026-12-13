@@ -20,7 +20,8 @@ const unwritten = (shape: Record<string, ConfigVar<unknown>>) =>
             && variable.name !== 'TELEGRAM_BOT_TOKEN'
             && variable.name !== 'ADMIN_TELEGRAM_ID'
             && !variable.name.startsWith('TON_')
-            && !variable.name.startsWith('GRAM_'))
+            && !variable.name.startsWith('GRAM_')
+            && !variable.name.startsWith('CASINO_'))
         .map((variable) => `  - ${ variable.name } is required and missing (write it empty to leave its feature off)`);
 
 export const SECRET_LEAST = 32;
@@ -245,6 +246,24 @@ export function loadServerConfig()
             gramBonusWagerMultiplier: optional('GRAM_BONUS_WAGER_MULTIPLIER'),
 
             /**
+             * The house-banked casino (slots, roulette, blackjack, crash)
+             * against the same Gram balance, bonus-first. All Gram
+             * decimals, all optional: the smallest and largest bet a
+             * round may open for (empty takes 0.01 and 1), the most one
+             * round may pay out (empty takes 20; a bet whose maximum
+             * payout passes it is refused, and crash points truncate to
+             * it), and the cover assumed while the house wallet's chain
+             * balance cannot be read (empty takes 5; see the casino
+             * service header for the cover rule). The casino itself is
+             * open only while a house wallet is configured, like Gram
+             * betting; these numbers never switch it on alone.
+             */
+            casinoMinBet: optional('CASINO_MIN_BET_GRAM'),
+            casinoMaxBet: optional('CASINO_MAX_BET_GRAM'),
+            casinoMaxPayout: optional('CASINO_MAX_PAYOUT_GRAM'),
+            casinoFallbackCover: optional('CASINO_FALLBACK_COVER_GRAM'),
+
+            /**
              * The owner's Telegram id. A Telegram Mini App session is a guest
              * session with no wallet to be the admin wallet with, so this
              * names the one Telegram account that IS the owner: his profile
@@ -319,13 +338,23 @@ export function loadServerConfig()
         ['GRAM_WELCOME_BONUS', config.gramWelcomeBonus],
         ['GRAM_WITHDRAW_DEPOSIT_GATE', config.gramWithdrawDepositGate],
         ['GRAM_WITHDRAW_DEPOSIT_MIN', config.gramWithdrawDepositMin],
-        ['GRAM_BONUS_WAGER_MULTIPLIER', config.gramBonusWagerMultiplier]
+        ['GRAM_BONUS_WAGER_MULTIPLIER', config.gramBonusWagerMultiplier],
+        ['CASINO_MIN_BET_GRAM', config.casinoMinBet],
+        ['CASINO_MAX_BET_GRAM', config.casinoMaxBet],
+        ['CASINO_MAX_PAYOUT_GRAM', config.casinoMaxPayout],
+        ['CASINO_FALLBACK_COVER_GRAM', config.casinoFallbackCover]
     ] as const)
     {
         if (value !== '' && !/^[0-9]+(\.[0-9]{1,9})?$/.test(value))
         {
             invalid.push(`${ name } is '${ value }', and has to be a Gram amount like 0.1 or written empty.`);
         }
+    }
+
+    if (config.casinoMinBet !== '' && config.casinoMaxBet !== ''
+        && Number(config.casinoMinBet) > Number(config.casinoMaxBet))
+    {
+        invalid.push('CASINO_MIN_BET_GRAM is above CASINO_MAX_BET_GRAM, so no casino bet could ever be taken.');
     }
 
     if (config.gramRatingBand !== '' && (!/^[0-9]+$/.test(config.gramRatingBand) || Number(config.gramRatingBand) > 2000))

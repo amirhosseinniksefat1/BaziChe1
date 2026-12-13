@@ -1,0 +1,45 @@
+import { RANK_LABELS, SUIT_GLYPHS, isRedSuit, type PlayingCard } from '../../lib/casino.ts';
+
+/**
+ * A playing card in the app theme: rank and suit glyph in the corner and
+ * large in the middle, red suits in danger red, black suits in text colour
+ * on a lifted surface. A null card is the dealer's hole card, face down.
+ */
+export default component PlayingCardView(props: { card: PlayingCard | null })
+{
+    derived label = props.card === null ? '' : `${ RANK_LABELS[props.card.rank] ?? '?' }${ SUIT_GLYPHS[props.card.suit] ?? '' }`;
+
+    derived red = props.card !== null && isRedSuit(props.card.suit);
+
+    <Show
+        when={ props.card !== null }
+        fallback={
+            <span
+                class="flex h-24 w-[4.25rem] shrink-0 items-center justify-center rounded-tile border border-accent/50 bg-accent/15 [background-image:repeating-linear-gradient(45deg,rgb(59_130_246/0.18)_0_6px,transparent_6px_12px)]"
+                role="img"
+                aria-label="?"
+            >
+                <span class="text-ui-xl font-black text-accent" aria-hidden="true">?</span>
+            </span>
+        }
+    >
+        { () =>
+            <span
+                class={ `relative flex h-24 w-[4.25rem] shrink-0 flex-col justify-between rounded-tile border border-line-strong bg-lifted p-1.5 shadow-1 ${ red ? 'text-danger' : 'text-text' }` }
+                role="img"
+                aria-label={ label }
+                dir="ltr"
+            >
+                <span class="text-ui-md font-black leading-none" aria-hidden="true">
+                    { RANK_LABELS[props.card!.rank] }
+                    <span class="block text-ui-sm">{ SUIT_GLYPHS[props.card!.suit] }</span>
+                </span>
+                <span class="self-center text-ui-3xl leading-none" aria-hidden="true">{ SUIT_GLYPHS[props.card!.suit] }</span>
+                <span class="rotate-180 self-end text-ui-md font-black leading-none" aria-hidden="true">
+                    { RANK_LABELS[props.card!.rank] }
+                    <span class="block text-ui-sm">{ SUIT_GLYPHS[props.card!.suit] }</span>
+                </span>
+            </span>
+        }
+    </Show>
+}

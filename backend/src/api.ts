@@ -283,6 +283,21 @@ import {
     adminGramRake,
     adminGramGrant,
     adminGramGrantInput,
+    casinoState,
+    casinoClientSeed,
+    casinoClientSeedInput,
+    casinoSlots,
+    casinoSlotsInput,
+    casinoRoulette,
+    casinoRouletteInput,
+    casinoBlackjack,
+    casinoBlackjackInput,
+    casinoBlackjackActionInput,
+    casinoCrash,
+    casinoCrashStart,
+    casinoCrashInput,
+    casinoCrashCashoutInput,
+    casinoHistory,
     socialGraph,
     suggestionList,
     walletSignIn,
@@ -1013,6 +1028,48 @@ export function buildApi(ports: Ports)
                     ports.gram.noteClientDiagnostic(context.input);
                     return {};
                 })
+        })),
+
+        /**
+         * The house-banked casino against the Gram balance: slots, roulette,
+         * blackjack and crash, bonus-first and provably fair. No `offChain`,
+         * for the same reason as Gram - a Telegram session is exactly who
+         * holds the balance these games stake.
+         */
+        casino: feature('/casino', [session], (routes) => ({
+            state: routes.get('/state', { output: casinoState },
+                (context) => ports.casino.state(context.principal.userId)),
+
+            clientSeed: routes.post('/client-seed', { input: casinoClientSeedInput, output: casinoClientSeed },
+                (context) => ports.casino.setClientSeed(context.principal.userId, context.input)),
+
+            slots: routes.post('/slots', { input: casinoSlotsInput, output: casinoSlots },
+                (context) => ports.casino.slots(context.principal.userId, context.input)),
+
+            roulette: routes.post('/roulette', { input: casinoRouletteInput, output: casinoRoulette },
+                (context) => ports.casino.roulette(context.principal.userId, context.input)),
+
+            blackjack: routes.post('/blackjack', { input: casinoBlackjackInput, output: casinoBlackjack },
+                (context) => ports.casino.blackjack(context.principal.userId, context.input)),
+
+            blackjackAction: routes.post('/blackjack/:roundId/action',
+                { input: casinoBlackjackActionInput, output: casinoBlackjack },
+                (context) => ports.casino.blackjackAction(
+                    context.principal.userId, context.params.roundId, context.input)),
+
+            crash: routes.post('/crash', { input: casinoCrashInput, output: casinoCrashStart },
+                (context) => ports.casino.crash(context.principal.userId, context.input)),
+
+            crashState: routes.get('/crash/:roundId', { output: casinoCrash },
+                (context) => ports.casino.crashState(context.principal.userId, context.params.roundId)),
+
+            crashCashout: routes.post('/crash/:roundId/cashout',
+                { input: casinoCrashCashoutInput, output: casinoCrash },
+                (context) => ports.casino.crashCashout(
+                    context.principal.userId, context.params.roundId, context.input)),
+
+            history: routes.get('/history', { output: casinoHistory },
+                (context) => ports.casino.history(context.principal.userId))
         })),
 
         /**

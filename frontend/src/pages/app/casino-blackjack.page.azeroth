@@ -1,0 +1,243 @@
+import { useHead } from 'azerothjs';
+
+import BetControls from '../../components/casino/bet-controls.component.azeroth';
+import CasinoFrame from '../../components/casino/casino-frame.component.azeroth';
+import FairnessPanel from '../../components/casino/fairness-panel.component.azeroth';
+import PlayingCardView from '../../components/casino/playing-card.component.azeroth';
+import ResultBanner from '../../components/casino/result-banner.component.azeroth';
+import Button from '../../components/ui/button.component.azeroth';
+import Panel from '../../components/ui/panel.component.azeroth';
+import {
+    betProblem,
+    canSplit,
+    casinoApi,
+    casinoRefusalKey,
+    casinoRequestId,
+    type BlackjackAction,
+    type BlackjackHand,
+    type BlackjackResult
+} from '../../lib/casino.ts';
+import { gramOf, parseGram } from '../../lib/gram.ts';
+import { useCasino } from '../../stores/casino.store.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+import { useToasts } from '../../stores/toasts.store.ts';
+import '../../locales/casino-catalogue.ts';
+
+export default component CasinoBlackjackPage()
+{
+    const locale = useLocale();
+    const casino = useCasino();
+    const toasts = useToasts();
+
+    useHead({ title: () => locale.t('casino.blackjack.title') });
+
+    state amount = '0.1';
+
+    state busy = false;
+
+    state round: BlackjackResult | null = null;
+
+    derived held = casino.state();
+
+    derived bet = parseGram(amount);
+
+    derived problem = betProblem(bet, held);
+
+    derived playing = round !== null && round.status === 'playing';
+
+    derived settled = round !== null && round.status === 'settled';
+
+    derived active: BlackjackHand | undefined = round?.playerHands[round.activeHand];
+
+    derived mayDouble = playing && active !== undefined && active.cards.length === 2;
+
+    derived maySplit = playing && canSplit(active);
+
+    derived payout = round?.payoutNano ?? '0';
+
+    derived won = settled && BigInt(payout || '0') > 0n;
+
+    const outcomeText = (hand: BlackjackHand): string =>
+    {
+        switch (hand.outcome)
+        {
+            case 'blackjack': return locale.t('casino.blackjack.blackjack');
+            case 'win': return locale.t('casino.blackjack.win');
+            case 'lose': return locale.t('casino.blackjack.lose');
+            case 'push': return locale.t('casino.blackjack.push');
+            case 'bust': return locale.t('casino.blackjack.bust');
+            default: return hand.total > 21 ? locale.t('casino.blackjack.bust') : '';
+        }
+    };
+
+    const totalText = (total: number, soft: boolean) =>
+        soft && total <= 21 ? locale.t('casino.blackjack.soft', { total }) : locale.n(total);
+
+    const settle = (answer: BlackjackResult) =>
+    {
+        round = answer;
+        casino.adopt(answer.balanceNano, answer.bonusNano, answer.fairness);
+        if (answer.status === 'settled')
+        {
+            void casino.loadHistory();
+        }
+    };
+
+    const deal = async () =>
+    {
+        if (busy || playing || bet === null || problem !== null)
+        {
+            return;
+        }
+        busy = true;
+        try
+        {
+            settle(await casinoApi.blackjackDeal(bet.toString(), casinoRequestId()));
+        }
+        catch (error)
+        {
+            toasts.show({ kind: 'error', text: locale.t(casinoRefusalKey(error)) });
+        }
+        finally
+        {
+            busy = false;
+        }
+    };
+
+    const act = async (action: BlackjackAction) =>
+    {
+        if (busy || !playing || round === null)
+        {
+            return;
+        }
+        busy = true;
+        try
+        {
+            settle(await casinoApi.blackjackAction(round.roundId, action, casinoRequestId()));
+        }
+        catch (error)
+        {
+            toasts.show({ kind: 'error', text: locale.t(casinoRefusalKey(error)) });
+        }
+        finally
+        {
+            busy = false;
+        }
+    };
+
+    <CasinoFrame title={ locale.t('casino.blackjack.title') } lead={ locale.t('casino.blackjack.lead') }>
+        <Panel pad="md" class="bg-[radial-gradient(120%_140%_at_50%_0%,color-mix(in_oklab,var(--live)_14%,var(--field)),var(--field))]" label={ locale.t('casino.blackjack.title') }>
+            <div class="flex flex-col gap-5">
+                <div>
+                    <p class="mb-2 flex items-baseline gap-2 text-ui-sm font-semibold text-muted">
+                        { locale.t('casino.blackjack.dealer') }
+                        <Show when={ round !== null }>
+                            { () => <span class="tally rounded-full bg-raised px-2 py-0.5 text-ui-xs font-bold text-text">{ locale.n(round!.dealer.total) }</span> }
+                        </Show>
+                    </p>
+                    <div class="flex flex-wrap gap-2" dir="ltr">
+                        <Show
+                            when={ round !== null }
+                            fallback={ <PlayingCardView card={ null } /> }
+                        >
+                            { () =>
+                                <For each={ round!.dealer.cards } key={ (_, at) => at } let={ card }>
+                                    <span class="contents"><PlayingCardView card={ card } /></span>
+                                </For>
+                            }
+                        </Show>
+                    </div>
+                </div>
+
+                <Show when={ round !== null }>
+                    { () =>
+                        <For each={ round!.playerHands } key={ (_, at) => at } let={ hand } index={ at }>
+                            <div class={ () => playing && round!.activeHand === at ? 'rounded-tile border border-accent/50 bg-accent/5 p-2' : 'p-2' }>
+                                <p class="mb-2 flex flex-wrap items-baseline gap-2 text-ui-sm font-semibold text-muted">
+                                    { round!.playerHands.length > 1
+                                        ? locale.t('casino.blackjack.hand', { number: at + 1 })
+                                        : locale.t('casino.blackjack.you') }
+                                    <span class="tally rounded-full bg-raised px-2 py-0.5 text-ui-xs font-bold text-text">
+                                        { totalText(hand.total, hand.soft) }
+                                    </span>
+                                    <span class="tally text-ui-xs text-faint">{ gramOf(hand.betNano) } GRAM</span>
+                                    <Show when={ outcomeText(hand) !== '' }>
+                                        { () =>
+                                            <span class={ () => hand.outcome === 'win' || hand.outcome === 'blackjack' ? 'text-ui-sm font-bold text-win' : 'text-ui-sm font-semibold text-muted' }>
+                                                { outcomeText(hand) }
+                                            </span>
+                                        }
+                                    </Show>
+                                </p>
+                                <div class="flex flex-wrap gap-2" dir="ltr">
+                                    <For each={ hand.cards } key={ (_, cardAt) => cardAt } let={ card }>
+                                        <span class="contents"><PlayingCardView card={ card } /></span>
+                                    </For>
+                                </div>
+                            </div>
+                        </For>
+                    }
+                </Show>
+            </div>
+        </Panel>
+
+        <Show when={ settled }>
+            { () =>
+                <ResultBanner
+                    won={ won }
+                    text={ won
+                        ? locale.t('casino.result.win', { amount: gramOf(payout) })
+                        : locale.t('casino.result.lose') }
+                    detail={ locale.t('casino.result.payout', { amount: gramOf(payout) }) }
+                />
+            }
+        </Show>
+
+        <Show
+            when={ playing }
+            fallback={
+                <div class="flex flex-col gap-4">
+                    <BetControls
+                        amount={ amount }
+                        onAmount={ (value) => amount = value }
+                        minNano={ held?.minBetNano ?? '0' }
+                        maxNano={ held?.maxBetNano ?? '0' }
+                        disabled={ busy }
+                    />
+                    <Button
+                        variant="primary"
+                        size="lg"
+                        block
+                        loading={ busy }
+                        disabled={ problem !== null }
+                        onClick={ () => void deal() }
+                    >
+                        { locale.t(busy ? 'casino.blackjack.dealing' : 'casino.blackjack.deal') }
+                    </Button>
+                    <Show when={ problem !== null && held !== null }>
+                        { () => <p class="text-center text-ui-sm text-muted">{ locale.t(casinoRefusalKey(problem)) }</p> }
+                    </Show>
+                </div>
+            }
+        >
+            { () =>
+                <div class="grid grid-cols-2 gap-2">
+                    <Button variant="primary" size="lg" loading={ busy } onClick={ () => void act('hit') }>
+                        { locale.t('casino.blackjack.hit') }
+                    </Button>
+                    <Button variant="secondary" size="lg" disabled={ busy } onClick={ () => void act('stand') }>
+                        { locale.t('casino.blackjack.stand') }
+                    </Button>
+                    <Button variant="outline" size="lg" disabled={ busy || !mayDouble } onClick={ () => void act('double') }>
+                        { locale.t('casino.blackjack.double') }
+                    </Button>
+                    <Button variant="outline" size="lg" disabled={ busy || !maySplit } onClick={ () => void act('split') }>
+                        { locale.t('casino.blackjack.split') }
+                    </Button>
+                </div>
+            }
+        </Show>
+
+        <FairnessPanel />
+    </CasinoFrame>
+}

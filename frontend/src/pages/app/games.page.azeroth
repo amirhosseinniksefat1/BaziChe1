@@ -3,12 +3,14 @@ import { useHead } from 'azerothjs';
 import Page from '../../components/app/page.component.azeroth';
 import PageHeader from '../../components/app/page-header.component.azeroth';
 import Button from '../../components/ui/button.component.azeroth';
+import Panel from '../../components/ui/panel.component.azeroth';
 import GameGrid from '../../components/games/game-grid.component.azeroth';
 import FilterBar from '../../components/ui/filter-bar.component.azeroth';
 import type { GameCategory } from '../../data/games.ts';
 import { useAddress } from '../../lib/page-param.ts';
 import { useCatalogue } from '../../stores/catalogue.store.ts';
 import { useLocale } from '../../stores/locale.store.ts';
+import '../../locales/casino-catalogue.ts';
 
 const CATEGORIES: readonly GameCategory[] = ['cards', 'board'];
 
@@ -54,6 +56,17 @@ export default component GamesPage()
                 </p>
             }
         />
+
+        <Panel to="/app/casino" tone="accent" glow class="mb-5" label={ locale.t('casino.title') }>
+            <span class="flex items-center gap-4">
+                <span class="flex h-14 w-14 shrink-0 items-center justify-center rounded-tile border border-gold/40 bg-gold/10 text-ui-2xl font-black text-gold" aria-hidden="true">7</span>
+                <span class="min-w-0 flex-1">
+                    <span class="block text-ui-lg font-bold text-text">{ locale.t('casino.title') }</span>
+                    <span class="mt-0.5 block text-ui-sm text-muted">{ locale.t('casino.cardLead') }</span>
+                </span>
+                <span class="shrink-0 rounded-control bg-accent-fill px-3 py-1.5 text-ui-sm font-semibold text-accent-ink">{ locale.t('casino.play') }</span>
+            </span>
+        </Panel>
 
         <FilterBar
             label={ locale.t('games.filter.all') }

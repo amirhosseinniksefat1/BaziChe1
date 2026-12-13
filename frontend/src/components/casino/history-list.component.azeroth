@@ -1,0 +1,70 @@
+import Panel from '../ui/panel.component.azeroth';
+import Skeleton from '../ui/skeleton.component.azeroth';
+import type { CasinoGame } from '../../lib/casino.ts';
+import { gramOf } from '../../lib/gram.ts';
+import type { MessageKey } from '../../locales/en.ts';
+import { useCasino } from '../../stores/casino.store.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+
+const GAME_KEYS: Record<CasinoGame, MessageKey> = {
+    slots: 'casino.slots.title',
+    roulette: 'casino.roulette.title',
+    blackjack: 'casino.blackjack.title',
+    crash: 'casino.crash.title'
+};
+
+/** Recent casino rounds: game, when, what was bet and what came back. */
+export default component HistoryList()
+{
+    const locale = useLocale();
+    const casino = useCasino();
+
+    derived rounds = casino.history();
+
+    const gameName = (game: string) =>
+        game in GAME_KEYS ? locale.t(GAME_KEYS[game as CasinoGame]) : game;
+
+    const when = (createdAt: string) =>
+    {
+        const at = Date.parse(createdAt);
+        return Number.isNaN(at) ? '' : locale.date(at, { dateStyle: 'medium', timeStyle: 'short' });
+    };
+
+    mount
+    {
+        void casino.loadHistory();
+    }
+
+    <Panel section stack="md" labelledBy="casino-history">
+        <h2 id="casino-history" class="text-ui-lg font-semibold text-text">{ locale.t('casino.history.title') }</h2>
+        <Show when={ rounds === null && !casino.historyFailed() }>
+            <Skeleton lines={ 2 } class="rounded-panel border border-line bg-field p-4" />
+        </Show>
+        <Show when={ casino.historyFailed() }>
+            <p class="text-ui-sm text-muted">{ locale.t('casino.history.failed') }</p>
+        </Show>
+        <Show when={ rounds !== null && rounds.length === 0 }>
+            <p class="text-ui-sm text-muted">{ locale.t('casino.history.empty') }</p>
+        </Show>
+        <Show when={ rounds !== null && rounds.length > 0 }>
+            { () =>
+                <ul class="divide-y divide-line">
+                    <For each={ rounds! } key={ (round) => round.roundId } let={ round }>
+                        <li class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2.5">
+                            <span class="min-w-0">
+                                <span class="block text-ui-sm font-semibold text-text">{ gameName(round.game) }</span>
+                                <span class="block text-ui-xs text-faint">{ when(round.createdAt) }</span>
+                            </span>
+                            <span class="text-end text-ui-sm">
+                                <span class="block text-muted">{ locale.t('casino.history.bet', { amount: gramOf(round.betNano) }) }</span>
+                                <span class={ () => BigInt(round.payoutNano || '0') > 0n ? 'block font-semibold text-win' : 'block text-faint' }>
+                                    { locale.t('casino.history.payout', { amount: gramOf(round.payoutNano) }) }
+                                </span>
+                            </span>
+                        </li>
+                    </For>
+                </ul>
+            }
+        </Show>
+    </Panel>
+}

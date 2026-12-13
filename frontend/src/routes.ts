@@ -91,6 +91,7 @@ export const routes: PageRoute[] = [
             { path: 'shop/lab', lazy: chunk(() => import('./pages/app/lab.page.azeroth')), meta: defineMeta({ title: 'shop.lab.title', tab: 'shop', parent: '/app/shop' }) },
             { path: 'search', lazy: chunk(() => import('./pages/app/search.page.azeroth')), meta: defineMeta({ title: 'app.nav.search', tab: 'search' }) },
             { path: 'notifications', lazy: chunk(() => import('./pages/app/notifications.page.azeroth')), meta: defineMeta({ title: 'app.nav.notifications', tab: 'notifications', parent: '/app' }) },
+            { path: 'casino/*game', lazy: chunk(() => import('./pages/app/casino.page.azeroth')), meta: defineMeta({ title: 'casino.title', tab: 'games', parent: '/app/games' }) },
             { path: 'wallet', lazy: chunk(() => import('./pages/app/wallet.page.azeroth')), meta: defineMeta({ title: 'app.nav.wallet', tab: 'wallet' }) },
             { path: 'me', lazy: chunk(() => import('./pages/app/me.page.azeroth')), meta: defineMeta({ title: 'app.nav.profile', tab: 'me' }) },
             { path: 'me/nfts', lazy: chunk(() => import('./pages/app/nfts.page.azeroth')), meta: defineMeta({ title: 'nfts.title', tab: 'me', parent: '/app/me' }) },

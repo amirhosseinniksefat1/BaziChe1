@@ -1,0 +1,45 @@
+import { SLOT_SYMBOLS } from '../../lib/casino.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+
+/**
+ * One slot symbol, drawn with text and CSS shapes in theme colours - no
+ * emoji, no image assets. Cherry and lemon are filled circles, the bell a
+ * dome, the diamond a rotated square, BAR and seven are type.
+ */
+export default component SlotSymbol(props: { symbol: number; class?: string })
+{
+    const locale = useLocale();
+
+    derived meta = SLOT_SYMBOLS[props.symbol] ?? SLOT_SYMBOLS[0];
+
+    <span
+        class={ `flex items-center justify-center ${ props.class ?? 'h-24 w-full' }` }
+        role="img"
+        aria-label={ locale.t(meta.nameKey) }
+    >
+        <Show when={ props.symbol === 0 }>
+            <span class="relative block" aria-hidden="true">
+                <span class="block h-9 w-9 rounded-full bg-madder shadow-[inset_-4px_-6px_0_rgb(0_0_0/0.25)]"></span>
+                <span class="absolute -top-3 start-4 block h-5 w-1 rotate-12 rounded bg-live"></span>
+            </span>
+        </Show>
+        <Show when={ props.symbol === 1 }>
+            <span class="block h-9 w-12 -rotate-12 rounded-[999px] bg-gold shadow-[inset_-4px_-6px_0_rgb(0_0_0/0.2)]" aria-hidden="true"></span>
+        </Show>
+        <Show when={ props.symbol === 2 }>
+            <span class="relative block" aria-hidden="true">
+                <span class="block h-10 w-11 rounded-t-full bg-gold shadow-[inset_-4px_-4px_0_rgb(0_0_0/0.2)]"></span>
+                <span class="mx-auto -mt-1 block h-2.5 w-2.5 rounded-full bg-gold"></span>
+            </span>
+        </Show>
+        <Show when={ props.symbol === 3 }>
+            <span class="block h-9 w-9 rotate-45 rounded-[0.35rem] border-2 border-accent bg-accent/30 shadow-glow-accent" aria-hidden="true"></span>
+        </Show>
+        <Show when={ props.symbol === 4 }>
+            <span class="rounded-control border-2 border-text px-2 py-0.5 text-ui-xl font-black tracking-widest text-text" aria-hidden="true">BAR</span>
+        </Show>
+        <Show when={ props.symbol === 5 }>
+            <span class="text-[3.25rem] font-black leading-none text-gold [text-shadow:0_0_18px_rgb(245_158_11/0.45)]" aria-hidden="true">7</span>
+        </Show>
+    </span>
+}

@@ -525,7 +525,9 @@ export function createPeopleService(db: DataSource, owners: () => readonly strin
                         exists (select 1 from gram_ledger l
                                  where l.account_key in ('user:' || $1::text, 'bonus:' || $1::text)
                                    and l.kind = 'bet' and l.status = 'posted' and l.delta_nano < 0
-                                   and l.reference in (select id::text from gram_bets where state = 'open')) as open_bet,
+                                   and (l.reference in (select id::text from gram_bets where state = 'open')
+                                        or l.reference in (select id::text from casino_rounds
+                                                            where status in ('playing', 'running')))) as open_bet,
                         exists (select 1 from escrow_seats s
                                  join escrows e on e.id = s.escrow_id
                                  where s.user_id = $1::uuid

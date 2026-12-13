@@ -1,0 +1,17 @@
+import Panel from '../ui/panel.component.azeroth';
+
+/**
+ * The outcome line under a game: green when money came back, quiet when it
+ * did not. `text` is the headline, `detail` the figures behind it.
+ */
+export default component ResultBanner(props: { won: boolean; text: string; detail?: string })
+{
+    <Panel tone={ props.won ? 'live' : 'sunk' } pad="sm" class="text-center" label={ props.text }>
+        <p class={ () => props.won ? 'text-ui-lg font-bold text-win' : 'text-ui-lg font-semibold text-muted' } role="status">
+            { props.text }
+        </p>
+        <Show when={ props.detail !== undefined && props.detail !== '' }>
+            { () => <p class="mt-0.5 text-ui-sm text-muted">{ props.detail }</p> }
+        </Show>
+    </Panel>
+}

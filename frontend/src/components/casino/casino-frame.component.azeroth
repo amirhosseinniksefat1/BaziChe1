@@ -1,0 +1,101 @@
+import type { Child } from 'azerothjs';
+
+import Page from '../app/page.component.azeroth';
+import PageHeader from '../app/page-header.component.azeroth';
+import Button from '../ui/button.component.azeroth';
+import EmptyState from '../ui/empty-state.component.azeroth';
+import Panel from '../ui/panel.component.azeroth';
+import Skeleton from '../ui/skeleton.component.azeroth';
+import { gramOf } from '../../lib/gram.ts';
+import { useCasino } from '../../stores/casino.store.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+
+/**
+ * The frame every casino page sits in: the balance-and-bonus header, the
+ * unavailable and unreachable states, and the game itself once the house is
+ * open. One frame so the money line reads the same on all five pages and
+ * moves the moment a round answers with a fresher balance.
+ */
+export default component CasinoFrame(props: { title: string; lead: string; wide?: boolean; children?: Child })
+{
+    const locale = useLocale();
+    const casino = useCasino();
+
+    derived held = casino.state();
+
+    derived open = held !== null && held.available;
+
+    derived closed = held !== null && !held.available;
+
+    derived waiting = held === null && !casino.failed();
+
+    derived balance = gramOf(held?.balanceNano ?? '0');
+
+    derived bonus = gramOf(held?.bonusNano ?? '0');
+
+    derived playable = gramOf((BigInt(held?.balanceNano ?? '0') + BigInt(held?.bonusNano ?? '0')).toString());
+
+    derived limits = held === null
+        ? ''
+        : locale.t('casino.limits', {
+            min: gramOf(held.minBetNano),
+            max: gramOf(held.maxBetNano),
+            payout: gramOf(held.maxPayoutNano)
+        });
+
+    mount
+    {
+        void casino.refresh();
+    }
+
+    <Page width={ props.wide === true ? 'full' : 'narrow' } label={ props.title } onRefresh={ () => void casino.refresh() }>
+        <PageHeader title={ props.title } lead={ props.lead } />
+
+        <Show when={ waiting }>
+            <div class="flex flex-col gap-4" data-reading>
+                <span class="sr-only">{ locale.t('common.loading') }</span>
+                <Skeleton lines={ 3 } class="rounded-panel border border-line bg-field p-4" />
+            </div>
+        </Show>
+
+        <Show when={ held === null && casino.failed() }>
+            <Panel section stack="md" labelledBy="casino-failed">
+                <h2 id="casino-failed" class="text-ui-lg font-semibold text-text">{ locale.t('casino.failed') }</h2>
+                <div class="flex flex-wrap gap-2">
+                    <Button variant="primary" onClick={ () => void casino.refresh() }>{ locale.t('common.retry') }</Button>
+                    <Button variant="outline" leading="wallet" to="/app/wallet">{ locale.t('casino.toWallet') }</Button>
+                </div>
+            </Panel>
+        </Show>
+
+        <Show when={ closed }>
+            <EmptyState icon="lock" title={ locale.t('casino.unavailable.title') } lead={ locale.t('casino.unavailable.lead') } />
+            <div class="mt-4 flex justify-center">
+                <Button variant="primary" leading="wallet" to="/app/wallet">{ locale.t('casino.toWallet') }</Button>
+            </div>
+        </Show>
+
+        <Show when={ open }>
+            { () =>
+                <div class="flex flex-col gap-5">
+                    <dl class="grid grid-cols-3 divide-x divide-line rounded-panel border border-line bg-field rtl:divide-x-reverse" aria-label={ locale.t('casino.balance') }>
+                        <div class="px-3 py-3 text-center">
+                            <dt class="text-ui-xs text-muted">{ locale.t('casino.balance') }</dt>
+                            <dd class="text-ui-lg font-bold text-text"><span class="tally">{ balance }</span> <span class="text-ui-xs font-semibold text-muted">GRAM</span></dd>
+                        </div>
+                        <div class="px-3 py-3 text-center">
+                            <dt class="text-ui-xs text-muted">{ locale.t('casino.bonus') }</dt>
+                            <dd class="text-ui-lg font-bold text-gold"><span class="tally">{ bonus }</span> <span class="text-ui-xs font-semibold text-muted">GRAM</span></dd>
+                        </div>
+                        <div class="px-3 py-3 text-center">
+                            <dt class="text-ui-xs text-muted">{ locale.t('casino.playable') }</dt>
+                            <dd class="text-ui-lg font-bold text-accent"><span class="tally">{ playable }</span> <span class="text-ui-xs font-semibold text-muted">GRAM</span></dd>
+                        </div>
+                    </dl>
+                    <p class="-mt-2 text-center text-ui-xs text-faint">{ limits }</p>
+                    { props.children }
+                </div>
+            }
+        </Show>
+    </Page>
+}

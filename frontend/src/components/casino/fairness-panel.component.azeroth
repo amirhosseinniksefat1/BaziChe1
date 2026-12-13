@@ -1,0 +1,117 @@
+import Button from '../ui/button.component.azeroth';
+import Input from '../ui/input.component.azeroth';
+import Panel from '../ui/panel.component.azeroth';
+import { casinoApi, casinoRefusalKey } from '../../lib/casino.ts';
+import { useCasino } from '../../stores/casino.store.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+import { useToasts } from '../../stores/toasts.store.ts';
+
+/**
+ * Provably fair, in the open: the server seed hash that binds the next
+ * round, the player's own client seed (editable), the nonce, and the last
+ * settled round's revealed seed to check against its hash.
+ */
+export default component FairnessPanel()
+{
+    const locale = useLocale();
+    const casino = useCasino();
+    const toasts = useToasts();
+
+    state editing = false;
+
+    state draft = '';
+
+    state saving = false;
+
+    derived held = casino.state();
+
+    derived last = casino.lastFairness();
+
+    const save = async () =>
+    {
+        const seed = draft.trim();
+        if (seed === '' || saving)
+        {
+            return;
+        }
+        saving = true;
+        try
+        {
+            const answer = await casinoApi.clientSeed(seed);
+            casino.adoptSeed(answer.clientSeed, answer.serverSeedHash, answer.nonce);
+            editing = false;
+            toasts.show({ kind: 'success', text: locale.t('casino.fairness.saved') });
+        }
+        catch (error)
+        {
+            toasts.show({ kind: 'error', text: locale.t(casinoRefusalKey(error)) });
+        }
+        finally
+        {
+            saving = false;
+        }
+    };
+
+    <Panel section stack="md" labelledBy="casino-fairness">
+        <h2 id="casino-fairness" class="text-ui-lg font-semibold text-text">{ locale.t('casino.fairness.title') }</h2>
+        <p class="text-ui-sm text-muted">{ locale.t('casino.fairness.lead') }</p>
+        <dl class="flex flex-col gap-3">
+            <div>
+                <dt class="text-ui-xs text-faint">{ locale.t('casino.fairness.serverSeedHash') }</dt>
+                <dd class="break-all text-ui-sm font-semibold text-text" dir="ltr">{ held?.serverSeedHash ?? '—' }</dd>
+            </div>
+            <div class="flex flex-wrap items-end justify-between gap-3">
+                <div class="min-w-0">
+                    <dt class="text-ui-xs text-faint">{ locale.t('casino.fairness.clientSeed') }</dt>
+                    <dd class="break-all text-ui-sm font-semibold text-text" dir="ltr">{ held?.clientSeed ?? '—' }</dd>
+                </div>
+                <div>
+                    <dt class="text-ui-xs text-faint">{ locale.t('casino.fairness.nonce') }</dt>
+                    <dd class="tally text-ui-sm font-semibold text-text">{ locale.n(held?.nonce ?? 0) }</dd>
+                </div>
+            </div>
+            <Show
+                when={ last !== null && last.serverSeed !== null }
+                fallback={ <p class="text-ui-sm text-muted">{ locale.t('casino.fairness.none') }</p> }
+            >
+                { () =>
+                    <div class="flex flex-col gap-3">
+                        <div>
+                            <dt class="text-ui-xs text-faint">{ locale.t('casino.fairness.serverSeed') }</dt>
+                            <dd class="break-all text-ui-sm font-semibold text-win" dir="ltr">{ last!.serverSeed }</dd>
+                        </div>
+                        <p class="text-ui-xs text-faint" dir="ltr">
+                            { locale.t('casino.fairness.clientSeed') }: { last!.clientSeed } · { locale.t('casino.fairness.nonce') }: { last!.nonce }
+                        </p>
+                    </div>
+                }
+            </Show>
+        </dl>
+        <p class="text-ui-xs text-faint">{ locale.t('casino.fairness.verify') }</p>
+        <Show
+            when={ editing }
+            fallback={
+                <Button variant="outline" size="sm" class="self-start" onClick={ () => { draft = held?.clientSeed ?? ''; editing = true; } }>
+                    { locale.t('casino.fairness.edit') }
+                </Button>
+            }
+        >
+            { () =>
+                <div class="flex flex-wrap items-center gap-2">
+                    <Input
+                        value={ draft }
+                        onInput={ (value) => draft = value }
+                        label={ locale.t('casino.fairness.clientSeed') }
+                        maxlength={ 64 }
+                        class="min-w-48 flex-1"
+                        onEnter={ () => void save() }
+                    />
+                    <Button variant="primary" size="sm" loading={ saving } disabled={ draft.trim() === '' } onClick={ () => void save() }>
+                        { locale.t('casino.fairness.save') }
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={ () => editing = false }>{ locale.t('common.cancel') }</Button>
+                </div>
+            }
+        </Show>
+    </Panel>
+}

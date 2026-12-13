@@ -1,4 +1,4 @@
-import WorldCanvas from '../components/world/world-canvas.component.azeroth';
+import { Dynamic, type MountNode } from 'azerothjs';
 import { beenHere } from '../lib/been-here.ts';
 import SceneArrival from '../sections/scene-arrival.section.azeroth';
 import SceneFinale from '../sections/scene-finale.section.azeroth';
@@ -20,17 +20,32 @@ const COMPETE: SceneRow[] = [
     { icon: 'star', title: 'landing.compete.levels.title', body: 'landing.compete.levels.body' }
 ];
 
+type Canvas = () => MountNode;
+
 export default component LandingPage()
 {
     state returning = false;
 
+    // The world canvas wrapper rides its own chunk: it only ever starts on
+    // mount, and the boot bundle is at its ceiling.
+    let WorldCanvas: Canvas | null = null;
+
+    state canvasReady = false;
+
     mount
     {
         returning = beenHere();
+        void import('../components/world/world-canvas.component.azeroth').then((module) =>
+        {
+            WorldCanvas = module.default as Canvas;
+            canvasReady = true;
+        }, () => undefined);
     }
 
     <div class="relative">
-        <WorldCanvas />
+        <Show when={ canvasReady }>
+            { () => <Dynamic component={ WorldCanvas! } /> }
+        </Show>
 
         <div class="scene-overlay relative z-10 mt-[-100lvh]">
             <SceneArrival returning={ returning } />

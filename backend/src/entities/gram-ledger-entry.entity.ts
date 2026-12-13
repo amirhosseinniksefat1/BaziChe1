@@ -57,7 +57,7 @@ export class GramLedgerEntry
     @Column({ type: 'varchar', length: 8 })
     network!: 'testnet' | 'mainnet';
 
-    /** 'house', 'house:rake', 'house:bonus', 'pot:<betId>', 'user:<uuid>' or 'bonus:<uuid>'. */
+    /** 'house', 'house:rake', 'house:bonus', 'house:casino', 'pot:<betId>', 'user:<uuid>' or 'bonus:<uuid>'. */
     @Column({ name: 'account_key', type: 'varchar', length: 48 })
     accountKey!: string;
 

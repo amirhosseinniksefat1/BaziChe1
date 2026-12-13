@@ -1,0 +1,171 @@
+import { useHead } from 'azerothjs';
+
+import BetControls from '../../components/casino/bet-controls.component.azeroth';
+import CasinoFrame from '../../components/casino/casino-frame.component.azeroth';
+import FairnessPanel from '../../components/casino/fairness-panel.component.azeroth';
+import ResultBanner from '../../components/casino/result-banner.component.azeroth';
+import SlotSymbol from '../../components/casino/slot-symbol.component.azeroth';
+import Button from '../../components/ui/button.component.azeroth';
+import Panel from '../../components/ui/panel.component.azeroth';
+import {
+    SLOT_SYMBOLS,
+    betProblem,
+    casinoApi,
+    casinoRefusalKey,
+    casinoRequestId,
+    multiplierText,
+    type SlotsResult
+} from '../../lib/casino.ts';
+import { gramOf, parseGram } from '../../lib/gram.ts';
+import { useCasino } from '../../stores/casino.store.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+import { useToasts } from '../../stores/toasts.store.ts';
+import '../../locales/casino-catalogue.ts';
+
+const REEL_H = 96;
+const STRIP = 18;
+
+export default component CasinoSlotsPage()
+{
+    const locale = useLocale();
+    const casino = useCasino();
+    const toasts = useToasts();
+
+    useHead({ title: () => locale.t('casino.slots.title') });
+
+    state amount = '0.1';
+
+    state spinning = false;
+
+    state strips: number[][] = [[5], [3], [4]];
+
+    state landed = true;
+
+    state result: SlotsResult | null = null;
+
+    derived held = casino.state();
+
+    derived bet = parseGram(amount);
+
+    derived problem = betProblem(bet, held);
+
+    derived won = result !== null && BigInt(result.payoutNano || '0') > 0n;
+
+    const stripFor = (final: number) =>
+        Array.from({ length: STRIP }, (_, at) =>
+            at === STRIP - 1 ? final : Math.floor(Math.random() * SLOT_SYMBOLS.length));
+
+    const spin = async () =>
+    {
+        if (spinning || bet === null || problem !== null)
+        {
+            return;
+        }
+        spinning = true;
+        result = null;
+        landed = false;
+        strips = [stripFor(5), stripFor(3), stripFor(4)];
+        try
+        {
+            const answer = await casinoApi.slots(bet.toString(), casinoRequestId());
+            strips = answer.reels.map((reel) => stripFor(reel));
+            // Let the strips paint at rest before the transform starts them.
+            requestAnimationFrame(() => requestAnimationFrame(() => landed = true));
+            await new Promise((resolve) => setTimeout(resolve, 1750));
+            result = answer;
+            casino.adopt(answer.balanceNano, answer.bonusNano, answer.fairness);
+            void casino.loadHistory();
+        }
+        catch (error)
+        {
+            landed = true;
+            strips = [[5], [3], [4]];
+            toasts.show({ kind: 'error', text: locale.t(casinoRefusalKey(error)) });
+        }
+        finally
+        {
+            spinning = false;
+        }
+    };
+
+    <CasinoFrame title={ locale.t('casino.slots.title') } lead={ locale.t('casino.slots.lead') }>
+        <Panel pad="md" class="overflow-hidden" label={ locale.t('casino.slots.title') }>
+            <div class="relative mx-auto grid max-w-md grid-cols-3 gap-2" dir="ltr">
+                <For each={ strips } key={ (_, at) => at } let={ strip } index={ at }>
+                    <div class="h-24 overflow-hidden rounded-tile border border-line bg-sunk shadow-[inset_0_18px_18px_-12px_rgb(0_0_0/0.8),inset_0_-18px_18px_-12px_rgb(0_0_0/0.8)]">
+                        <div
+                            class="flex flex-col will-change-transform"
+                            style={ `transform: translateY(${ landed ? -(strip.length - 1) * REEL_H : 0 }px); transition: transform ${ 950 + at * 350 }ms cubic-bezier(0.12, 0.8, 0.16, 1)` }
+                        >
+                            <For each={ strip } key={ (_, row) => row } let={ symbol }>
+                                <div class="h-24 shrink-0">
+                                    <SlotSymbol symbol={ symbol } class="h-24 w-full" />
+                                </div>
+                            </For>
+                        </div>
+                    </div>
+                </For>
+                <span class="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-gold/50" aria-hidden="true"></span>
+            </div>
+        </Panel>
+
+        <Show when={ result !== null }>
+            { () =>
+                <ResultBanner
+                    won={ won }
+                    text={ won
+                        ? locale.t('casino.result.win', { amount: gramOf(result!.payoutNano) })
+                        : locale.t('casino.result.lose') }
+                    detail={ `${ multiplierText(result!.multiplierBps) } · ${ locale.t('casino.result.payout', { amount: gramOf(result!.payoutNano) }) }` }
+                />
+            }
+        </Show>
+
+        <BetControls
+            amount={ amount }
+            onAmount={ (value) => amount = value }
+            minNano={ held?.minBetNano ?? '0' }
+            maxNano={ held?.maxBetNano ?? '0' }
+            disabled={ spinning }
+        />
+        <Button
+            variant="primary"
+            size="lg"
+            block
+            loading={ spinning }
+            disabled={ problem !== null }
+            onClick={ () => void spin() }
+        >
+            { locale.t(spinning ? 'casino.slots.spinning' : 'casino.slots.spin') }
+        </Button>
+        <Show when={ problem !== null && held !== null }>
+            { () => <p class="text-center text-ui-sm text-muted">{ locale.t(casinoRefusalKey(problem)) }</p> }
+        </Show>
+
+        <Panel section stack="md" labelledBy="slots-paytable">
+            <h2 id="slots-paytable" class="text-ui-lg font-semibold text-text">{ locale.t('casino.slots.paytable') }</h2>
+            <ul class="divide-y divide-line">
+                <For each={ [...SLOT_SYMBOLS].reverse() } key={ (symbol) => symbol.id } let={ symbol }>
+                    <li class="flex items-center justify-between gap-3 py-1.5">
+                        <span class="flex items-center gap-2">
+                            <SlotSymbol symbol={ symbol.id } class="h-10 w-14 shrink-0 scale-75" />
+                            <span class="text-ui-sm text-muted">{ locale.t(symbol.nameKey) }</span>
+                        </span>
+                        <span class="flex items-baseline gap-4 text-ui-sm">
+                            <span class="text-faint">
+                                { locale.t('casino.slots.anyPair') }
+                                <span class="tally ms-1.5 font-semibold text-text">{ multiplierText(symbol.pairBps) }</span>
+                            </span>
+                            <span class="text-faint">
+                                { locale.t('casino.slots.threeOfKind') }
+                                <span class="tally ms-1.5 text-ui-md font-bold text-gold">{ multiplierText(symbol.threeBps) }</span>
+                            </span>
+                        </span>
+                    </li>
+                </For>
+            </ul>
+        </Panel>
+
+        <FairnessPanel />
+    </CasinoFrame>
+}

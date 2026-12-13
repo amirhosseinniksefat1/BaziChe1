@@ -1,0 +1,99 @@
+import { Dynamic, type MountNode, untrack, useHead, useParams } from 'azerothjs';
+
+import CasinoFrame from '../../components/casino/casino-frame.component.azeroth';
+import FairnessPanel from '../../components/casino/fairness-panel.component.azeroth';
+import HistoryList from '../../components/casino/history-list.component.azeroth';
+import Panel from '../../components/ui/panel.component.azeroth';
+import type { MessageKey } from '../../locales/en.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+import '../../locales/casino-catalogue.ts';
+
+interface GameDoor
+{
+    path: string;
+    titleKey: MessageKey;
+    leadKey: MessageKey;
+    /** The big glyph on the door, drawn as text in the game's colour. */
+    glyph: string;
+    tone: string;
+}
+
+const DOORS: readonly GameDoor[] = [
+    { path: '/app/casino/slots', titleKey: 'casino.slots.title', leadKey: 'casino.slots.lead', glyph: '7', tone: 'text-gold border-gold/40 bg-gold/10' },
+    { path: '/app/casino/roulette', titleKey: 'casino.roulette.title', leadKey: 'casino.roulette.lead', glyph: '0', tone: 'text-live border-live/40 bg-live/10' },
+    { path: '/app/casino/blackjack', titleKey: 'casino.blackjack.title', leadKey: 'casino.blackjack.lead', glyph: 'A♠', tone: 'text-accent border-accent/40 bg-accent/10' },
+    { path: '/app/casino/crash', titleKey: 'casino.crash.title', leadKey: 'casino.crash.lead', glyph: '×', tone: 'text-madder border-madder/40 bg-madder/10' }
+];
+
+type GamePage = () => MountNode;
+
+const LOADERS: Record<string, () => Promise<{ default: GamePage }>> = {
+    slots: () => import('./casino-slots.page.azeroth') as Promise<{ default: GamePage }>,
+    roulette: () => import('./casino-roulette.page.azeroth') as Promise<{ default: GamePage }>,
+    blackjack: () => import('./casino-blackjack.page.azeroth') as Promise<{ default: GamePage }>,
+    crash: () => import('./casino-crash.page.azeroth') as Promise<{ default: GamePage }>
+};
+
+/**
+ * The casino hub and, under /app/casino/:game, the game itself. One route
+ * record pair instead of five keeps the boot chunk inside its budget; the
+ * game pages still load as their own lazy chunks from here.
+ */
+export default component CasinoPage()
+{
+    const locale = useLocale();
+    const params = useParams();
+    const game = untrack(() => params().game ?? '');
+
+    let Game: GamePage | null = null;
+
+    state loaded = false;
+
+    mount
+    {
+        const load = LOADERS[game];
+        if (load !== undefined)
+        {
+            void load().then((module) =>
+            {
+                Game = module.default;
+                loaded = true;
+            }, () => undefined);
+        }
+    }
+
+    useHead({ title: () => locale.t('casino.title') });
+
+    <>
+        <Show when={ loaded }>
+            { () => <Dynamic component={ Game! } /> }
+        </Show>
+        <Show when={ LOADERS[game] === undefined }>
+
+            <CasinoFrame title={ locale.t('casino.title') } lead={ locale.t('casino.lead') }>
+                <ul class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <For each={ [...DOORS] } key={ (door) => door.path } let={ door }>
+                        <li>
+                            <Panel to={ door.path } class="h-full" label={ locale.t(door.titleKey) }>
+                                <span class="flex items-start gap-3">
+                                    <span
+                                        class={ `flex h-14 w-14 shrink-0 items-center justify-center rounded-tile border text-ui-2xl font-black ${ door.tone }` }
+                                        aria-hidden="true"
+                                    >
+                                        { door.glyph }
+                                    </span>
+                                    <span class="min-w-0">
+                                        <span class="block text-ui-lg font-bold text-text">{ locale.t(door.titleKey) }</span>
+                                        <span class="mt-0.5 block text-ui-sm text-muted">{ locale.t(door.leadKey) }</span>
+                                    </span>
+                                </span>
+                            </Panel>
+                        </li>
+                    </For>
+                </ul>
+                <FairnessPanel />
+                <HistoryList />
+            </CasinoFrame>
+        </Show>
+    </>
+}

@@ -1,0 +1,79 @@
+import Button from '../ui/button.component.azeroth';
+import Input from '../ui/input.component.azeroth';
+import { BET_TIERS_NANO } from '../../lib/casino.ts';
+import { gramOf, nanoOf, parseGram } from '../../lib/gram.ts';
+import type { MessageKey } from '../../locales/en.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+
+/**
+ * The bet picker every casino game shares: quick tiers, half/double, and a
+ * custom amount, all in GRAM text the page parses with `parseGram`. Tiers
+ * outside the house limits are shown but cannot be picked, so the range the
+ * server set is visible rather than silently different per game.
+ */
+export default component BetControls(props: {
+    amount: string;
+    onAmount: (amount: string) => void;
+    minNano: string;
+    maxNano: string;
+    disabled?: boolean;
+    labelKey?: MessageKey;
+})
+{
+    const locale = useLocale();
+
+    derived chosen = parseGram(props.amount);
+
+    derived range = locale.t('casino.bet.range', { min: gramOf(props.minNano), max: gramOf(props.maxNano) });
+
+    const tierOff = (tier: string) =>
+    {
+        const nano = nanoOf(tier) ?? 0n;
+        return props.disabled === true || nano < (nanoOf(props.minNano) ?? 0n) || nano > (nanoOf(props.maxNano) ?? nano);
+    };
+
+    const scale = (by: bigint, over: bigint) =>
+    {
+        const held = parseGram(props.amount);
+        if (held !== null)
+        {
+            props.onAmount(gramOf((held * by) / over));
+        }
+    };
+
+    <div class="flex flex-col gap-2">
+        <div class="flex items-baseline justify-between gap-3">
+            <span class="text-ui-sm font-semibold text-text">{ locale.t(props.labelKey ?? 'casino.bet.label') }</span>
+            <span class="text-ui-xs text-faint">{ range }</span>
+        </div>
+        <div class="flex flex-wrap gap-2" role="group" aria-label={ locale.t(props.labelKey ?? 'casino.bet.label') }>
+            <For each={ [...BET_TIERS_NANO] } key={ (tier) => tier } let={ tier }>
+                <span class="contents">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    pressed={ chosen !== null && chosen === (nanoOf(tier) ?? -1n) }
+                    disabled={ tierOff(tier) }
+                    onClick={ () => props.onAmount(gramOf(tier)) }
+                >
+                    <span class="tally">{ gramOf(tier) }</span>
+                </Button>
+                </span>
+            </For>
+            <Button variant="ghost" size="sm" disabled={ props.disabled === true || chosen === null } onClick={ () => scale(1n, 2n) }>
+                { locale.t('casino.bet.half') }
+            </Button>
+            <Button variant="ghost" size="sm" disabled={ props.disabled === true || chosen === null } onClick={ () => scale(2n, 1n) }>
+                { locale.t('casino.bet.double') }
+            </Button>
+        </div>
+        <Input
+            value={ props.amount }
+            onInput={ (value) => props.onAmount(value) }
+            inputmode="decimal"
+            placeholder={ locale.t('casino.bet.custom') }
+            label={ locale.t(props.labelKey ?? 'casino.bet.label') }
+            disabled={ props.disabled === true }
+        />
+    </div>
+}
