@@ -1,3 +1,5 @@
+import type { Child } from 'azerothjs';
+
 import type { Game } from '../../data/games.ts';
 import GameCard from './game-card.component.azeroth';
 
@@ -7,6 +9,8 @@ export default component GameGrid(props: {
     detailed?: boolean;
     label: string;
     class?: string;
+    /** Extra cards in the same list, after the catalogue games (the house games). */
+    children?: Child;
 })
 {
     <ul
@@ -22,5 +26,6 @@ export default component GameGrid(props: {
                 <GameCard game={ game } compact={ props.compact } detailed={ props.detailed } class="flex-1" />
             </li>
         </For>
+        { props.children }
     </ul>
 }

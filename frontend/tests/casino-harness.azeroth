@@ -1,0 +1,16 @@
+import { RouterProvider, Routes, createMemoryHistory, createRouter } from 'azerothjs';
+
+import CasinoPage from '../src/pages/app/casino.page.azeroth';
+import GamesPage from '../src/pages/app/games.page.azeroth';
+
+export default component CasinoHarness(props: { url: string })
+{
+    const router = createRouter({
+        routes: [{ path: '/app/casino/*game', component: CasinoPage }, { path: '/app/games', component: GamesPage }],
+        history: createMemoryHistory(props.url)
+    });
+
+    <RouterProvider router={ router }>
+        <Routes fallback={ () => <p>missing</p> } />
+    </RouterProvider>
+}

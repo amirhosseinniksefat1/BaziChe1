@@ -1,0 +1,51 @@
+import { Link } from 'azerothjs';
+
+import type { MessageKey } from '../../locales/en.ts';
+import { useLocale } from '../../stores/locale.store.ts';
+import Button from '../ui/button.component.azeroth';
+
+export interface CasinoDoor
+{
+    path: string;
+    titleKey: MessageKey;
+    leadKey: MessageKey;
+    /** The big glyph on the door, drawn as text in the game's colour. */
+    glyph: string;
+    tone: string;
+    art: string;
+}
+
+export const CASINO_DOORS: readonly CasinoDoor[] = [
+    { path: '/app/casino/slots', titleKey: 'casino.slots.title', leadKey: 'casino.slots.lead', glyph: '7', tone: 'text-gold border-gold/40 bg-gold/10', art: 'from-gold/25 via-field to-void text-gold' },
+    { path: '/app/casino/roulette', titleKey: 'casino.roulette.title', leadKey: 'casino.roulette.lead', glyph: '0', tone: 'text-live border-live/40 bg-live/10', art: 'from-live/25 via-field to-void text-live' },
+    { path: '/app/casino/blackjack', titleKey: 'casino.blackjack.title', leadKey: 'casino.blackjack.lead', glyph: 'A♠', tone: 'text-accent border-accent/40 bg-accent/10', art: 'from-accent/25 via-field to-void text-accent' },
+    { path: '/app/casino/crash', titleKey: 'casino.crash.title', leadKey: 'casino.crash.lead', glyph: '×', tone: 'text-madder border-madder/40 bg-madder/10', art: 'from-madder/25 via-field to-void text-madder' }
+];
+
+/**
+ * A house game in the Games list, dressed as the table games beside it:
+ * art on top, name and lead, the house line where their seat counts sit,
+ * and the same Play now button. Tapping anywhere opens the game itself.
+ */
+export default component CasinoGameCard(props: { door: CasinoDoor; class?: string })
+{
+    const locale = useLocale();
+
+    derived name = locale.t(props.door.titleKey);
+
+    <article class={ `group relative flex flex-col overflow-hidden rounded-panel border border-line bg-field transition duration-200 ease-[var(--ease-ui)] hover:-translate-y-0.5 hover:border-line-strong hover:shadow-2 ${ props.class ?? '' }` }>
+        <Link to={ props.door.path } class="relative block" aria-label={ name } prefetch="hover">
+            <span class={ `flex aspect-[16/10] items-center justify-center bg-gradient-to-br text-6xl font-black transition-transform duration-500 ease-[var(--ease-reveal)] group-hover:scale-[1.03] ${ props.door.art }` } aria-hidden="true">
+                { props.door.glyph }
+            </span>
+        </Link>
+        <div class="flex flex-1 flex-col gap-1 p-3.5">
+            <Link to={ props.door.path } data-inline class="title truncate text-ui-md text-text hover:text-accent">{ name }</Link>
+            <p class="hidden text-ui-sm text-muted @[13rem]:line-clamp-2">{ locale.t(props.door.leadKey) }</p>
+            <p class="text-ui-xs text-muted">{ locale.t('casino.cardLead') }</p>
+            <div class="mt-auto pt-3">
+                <Button variant="primary" size="md" block icon="forward" to={ props.door.path } label={ locale.t('games.playGame', { game: name }) }>{ locale.t('games.play') }</Button>
+            </div>
+        </div>
+    </article>
+}

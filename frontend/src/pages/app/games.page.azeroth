@@ -3,8 +3,8 @@ import { useHead } from 'azerothjs';
 import Page from '../../components/app/page.component.azeroth';
 import PageHeader from '../../components/app/page-header.component.azeroth';
 import Button from '../../components/ui/button.component.azeroth';
-import Panel from '../../components/ui/panel.component.azeroth';
 import GameGrid from '../../components/games/game-grid.component.azeroth';
+import CasinoGameCard, { CASINO_DOORS } from '../../components/casino/casino-game-card.component.azeroth';
 import FilterBar from '../../components/ui/filter-bar.component.azeroth';
 import type { GameCategory } from '../../data/games.ts';
 import { useAddress } from '../../lib/page-param.ts';
@@ -57,29 +57,26 @@ export default component GamesPage()
             }
         />
 
-        <Panel to="/app/casino" tone="accent" glow class="mb-5" label={ locale.t('casino.title') }>
-            <span class="flex items-center gap-4">
-                <span class="flex h-14 w-14 shrink-0 items-center justify-center rounded-tile border border-gold/40 bg-gold/10 text-ui-2xl font-black text-gold" aria-hidden="true">7</span>
-                <span class="min-w-0 flex-1">
-                    <span class="block text-ui-lg font-bold text-text">{ locale.t('casino.title') }</span>
-                    <span class="mt-0.5 block text-ui-sm text-muted">{ locale.t('casino.cardLead') }</span>
-                </span>
-                <span class="shrink-0 rounded-control bg-accent-fill px-3 py-1.5 text-ui-sm font-semibold text-accent-ink">{ locale.t('casino.play') }</span>
-            </span>
-        </Panel>
-
         <FilterBar
             label={ locale.t('games.filter.all') }
             class="mb-5"
             value={ filter }
             onChange={ (id) => address.write({ category: id === 'all' ? '' : id }) }
             items={ [
-                { id: 'all', label: locale.t('games.filter.all'), count: catalogue.games.length },
+                { id: 'all', label: locale.t('games.filter.all'), count: catalogue.games.length + CASINO_DOORS.length },
                 { id: 'cards', label: locale.t('games.category.cards'), icon: 'cards', count: catalogue.games.filter((game) => game.category === 'cards').length },
                 { id: 'board', label: locale.t('games.category.board'), icon: 'dice', count: catalogue.games.filter((game) => game.category === 'board').length }
             ] }
         />
 
-        <GameGrid games={ games } detailed label={ locale.t('app.nav.games') } />
+        <GameGrid games={ games } detailed label={ locale.t('app.nav.games') }>
+            <Show when={ filter === 'all' }>
+                <For each={ [...CASINO_DOORS] } key={ (door) => door.path } let={ door }>
+                    <li class="@container flex min-w-0">
+                        <CasinoGameCard door={ door } class="flex-1" />
+                    </li>
+                </For>
+            </Show>
+        </GameGrid>
     </Page>
 }

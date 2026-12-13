@@ -1,29 +1,12 @@
 import { Dynamic, type MountNode, untrack, useHead, useParams } from 'azerothjs';
 
 import CasinoFrame from '../../components/casino/casino-frame.component.azeroth';
+import { CASINO_DOORS } from '../../components/casino/casino-game-card.component.azeroth';
 import FairnessPanel from '../../components/casino/fairness-panel.component.azeroth';
 import HistoryList from '../../components/casino/history-list.component.azeroth';
 import Panel from '../../components/ui/panel.component.azeroth';
-import type { MessageKey } from '../../locales/en.ts';
 import { useLocale } from '../../stores/locale.store.ts';
 import '../../locales/casino-catalogue.ts';
-
-interface GameDoor
-{
-    path: string;
-    titleKey: MessageKey;
-    leadKey: MessageKey;
-    /** The big glyph on the door, drawn as text in the game's colour. */
-    glyph: string;
-    tone: string;
-}
-
-const DOORS: readonly GameDoor[] = [
-    { path: '/app/casino/slots', titleKey: 'casino.slots.title', leadKey: 'casino.slots.lead', glyph: '7', tone: 'text-gold border-gold/40 bg-gold/10' },
-    { path: '/app/casino/roulette', titleKey: 'casino.roulette.title', leadKey: 'casino.roulette.lead', glyph: '0', tone: 'text-live border-live/40 bg-live/10' },
-    { path: '/app/casino/blackjack', titleKey: 'casino.blackjack.title', leadKey: 'casino.blackjack.lead', glyph: 'A♠', tone: 'text-accent border-accent/40 bg-accent/10' },
-    { path: '/app/casino/crash', titleKey: 'casino.crash.title', leadKey: 'casino.crash.lead', glyph: '×', tone: 'text-madder border-madder/40 bg-madder/10' }
-];
 
 type GamePage = () => MountNode;
 
@@ -64,15 +47,13 @@ export default component CasinoPage()
 
     useHead({ title: () => locale.t('casino.title') });
 
-    <>
-        <Show when={ loaded }>
-            { () => <Dynamic component={ Game! } /> }
-        </Show>
-        <Show when={ LOADERS[game] === undefined }>
+    <Show
+        when={ LOADERS[game] !== undefined }
+        fallback={
 
             <CasinoFrame title={ locale.t('casino.title') } lead={ locale.t('casino.lead') }>
                 <ul class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <For each={ [...DOORS] } key={ (door) => door.path } let={ door }>
+                    <For each={ [...CASINO_DOORS] } key={ (door) => door.path } let={ door }>
                         <li>
                             <Panel to={ door.path } class="h-full" label={ locale.t(door.titleKey) }>
                                 <span class="flex items-start gap-3">
@@ -94,6 +75,12 @@ export default component CasinoPage()
                 <FairnessPanel />
                 <HistoryList />
             </CasinoFrame>
-        </Show>
-    </>
+        }
+    >
+        { () =>
+            <Show when={ loaded } fallback={ <p class="px-4 py-12 text-center text-ui-sm text-muted">{ locale.t('common.loading') }</p> }>
+                { () => <Dynamic component={ Game! } /> }
+            </Show>
+        }
+    </Show>
 }
