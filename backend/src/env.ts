@@ -228,10 +228,11 @@ export function loadServerConfig()
              * (empty takes 0.1 and 0.01); the fee comes out of the amount.
              * The welcome bonus is virtual Gram every account gets once per
              * network (empty takes 2, 0 turns it off): playable at Gram
-             * tables, never withdrawable itself. The deposit gate is the
-             * posted real deposit an account that has held bonus must make
-             * before it may withdraw (empty takes 0.01, the deposit minimum;
-             * 0 turns the gate off).
+             * tables, converting to withdrawable balance once its wagering
+             * cycle completes and the deposit gate is met. The deposit gate
+             * is the cumulative posted real deposits an account that has
+             * held bonus must make before it may withdraw or convert
+             * (empty takes 1 GRAM; 0 turns the gate off).
              */
             gramStakeTiers: optional('GRAM_STAKE_TIERS'),
             gramRakeBps: optional('GRAM_RAKE_BPS'),

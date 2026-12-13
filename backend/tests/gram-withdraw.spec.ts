@@ -152,26 +152,33 @@ const fakeDb = () =>
             const row = withdrawals.find((one) => one.id === String(params[0]));
             return row === undefined ? [] : [{ ...row }];
         }
-        if (sql.includes('bonus_held'))
+        if (sql.includes("reference like 'bonus-convert:%'"))
         {
-            const me = String(params[1]).replace('user:', '');
-            return [{
-                bonus_held: ledger.some((row) => row.accountKey === `bonus:${ me }`
-                    && row.kind === 'bonus' && row.status === 'posted' && row.delta > 0n),
-                deposited: ledger
-                    .filter((row) => row.accountKey === `user:${ me }`
-                        && row.kind === 'deposit' && row.status === 'posted' && row.delta > 0n)
-                    .reduce((total, row) => total + row.delta, 0n) >= BigInt(String(params[3]))
-            }];
+            return ledger
+                .filter((row) => row.accountKey === 'house:bonus' && row.kind === 'adjustment'
+                    && row.reference.startsWith('bonus-convert:'))
+                .map((row) => ({ reference: row.reference }));
         }
-        if (sql.includes('as granted'))
+        if (sql.includes('as granted_total'))
         {
-            const rows = ledger.filter((row) => row.accountKey === String(params[1]) && row.status === 'posted');
-            const sum = (kind: string, sign: 1n | -1n) => rows
-                .filter((row) => row.kind === kind && (sign > 0n ? row.delta > 0n : row.delta < 0n))
-                .reduce((total, row) => total + (sign > 0n ? row.delta : -row.delta), 0n)
+            const rows = ledger.filter((row) => row.status === 'posted'
+                && (row.accountKey === String(params[1]) || row.accountKey === String(params[2])));
+            const total = (account: string, kind: string, sign: 1n | -1n) => rows
+                .filter((row) => row.accountKey === account && row.kind === kind
+                    && (sign > 0n ? row.delta > 0n : row.delta < 0n))
+                .reduce((sum, row) => sum + (sign > 0n ? row.delta : -row.delta), 0n)
                 .toString();
-            return [{ granted: sum('bonus', 1n), staked: sum('bet', -1n), refunded: sum('refund', 1n) }];
+            return [{
+                granted_total: total(String(params[2]), 'bonus', 1n),
+                staked_total: total(String(params[2]), 'bet', -1n),
+                refunded_total: total(String(params[2]), 'refund', 1n),
+                bonus_balance: rows
+                    .filter((row) => row.accountKey === String(params[2]))
+                    .reduce((sum, row) => sum + row.delta, 0n)
+                    .toString(),
+                deposited_total: total(String(params[1]), 'deposit', 1n),
+                open_bonus_bet: false
+            }];
         }
         if (sql.includes('from gram_ledger') && sql.includes('sum(delta_nano)'))
         {
@@ -499,7 +506,7 @@ describe('gram bonus withdrawal gate', () =>
         expect(fake.balance(ME)).toBe(1_000_000_000n);
     });
 
-    it('never lets a withdrawal touch the bonus balance itself', async () =>
+    it('never lets a withdrawal touch unconverted bonus beyond the real balance', async () =>
     {
         const { sender } = mockSender();
         const { fake, withdrawals } = setup(sender);
@@ -560,5 +567,36 @@ describe('gram bonus withdrawal gate', () =>
         expect(history.entries).toContainEqual(expect.objectContaining({
             kind: 'deposit', bonus: false, deltaNano: '500000000'
         }));
+    });
+});
+
+describe('gram bonus conversion on withdrawal', () =>
+{
+    it('converts the remaining bonus, shows it in history, and withdraws against it', async () =>
+    {
+        const { sender } = mockSender();
+        const { fake, withdrawals } = setup(sender);
+        fake.seed(1_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'bonus', 2_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'bet', -6_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'payout', 6_000_000_000n);
+
+        const info = await withdrawals.withdrawInfo(ME);
+        expect(info.balanceNano).toBe('3000000000');
+        expect(info.depositRequired).toBe(false);
+        expect(info.wageringRequiredNano).toBe('0');
+        expect(info.wageringRemainingNano).toBe('0');
+
+        const history = await withdrawals.history(ME);
+        expect(history.entries).toContainEqual(expect.objectContaining({
+            kind: 'bonus-convert', bonus: false, deltaNano: '2000000000'
+        }));
+        expect(history.entries).toContainEqual(expect.objectContaining({
+            kind: 'bonus-convert', bonus: true, deltaNano: '-2000000000'
+        }));
+
+        const done = await withdrawals.withdraw(ME, { amountNano: '3000000000', requestId: REQUEST });
+        expect(done.state).toBe('sent');
+        expect(fake.balance(ME)).toBe(0n);
     });
 });

@@ -152,6 +152,33 @@ const fakeDb = () =>
         {
             return players.map((one) => ({ ...one }));
         }
+        if (sql.includes("reference like 'bonus-convert:%'"))
+        {
+            return ledger
+                .filter((row) => row.accountKey === 'house:bonus' && row.userId === String(params[2])
+                    && row.kind === 'adjustment' && row.reference.startsWith('bonus-convert:'))
+                .map((row) => ({ reference: row.reference }));
+        }
+        if (sql.includes('as granted_total'))
+        {
+            const rows = ledger.filter((row) => row.status === 'posted'
+                && (row.accountKey === String(params[1]) || row.accountKey === String(params[2])));
+            const total = (account: string, kind: string, sign: 1n | -1n) => rows
+                .filter((row) => row.accountKey === account && row.kind === kind
+                    && (sign > 0n ? row.delta > 0n : row.delta < 0n))
+                .reduce((sum, row) => sum + (sign > 0n ? row.delta : -row.delta), 0n)
+                .toString();
+            return [{
+                granted_total: total(String(params[2]), 'bonus', 1n),
+                staked_total: total(String(params[2]), 'bet', -1n),
+                refunded_total: total(String(params[2]), 'refund', 1n),
+                bonus_balance: bonusBalance(String(params[2]).replace('bonus:', '')).toString(),
+                deposited_total: total(String(params[1]), 'deposit', 1n),
+                open_bonus_bet: rows.some((row) => row.accountKey === String(params[2])
+                    && row.kind === 'bet' && row.delta < 0n
+                    && bets.some((bet) => bet.id === row.reference && bet.state === 'open'))
+            }];
+        }
         if (sql.includes("kind = 'bet'") && sql.includes('delta_nano < 0'))
         {
             return ledger
@@ -736,5 +763,40 @@ describe('gram bonus betting', () =>
         expect(report.bonusBalancesNano).toBe('3800000000');
         expect(report.playerBalancesNano).toBe('500000000');
         expect(report.surplusNano).toBe('500000000');
+    });
+
+    it('converts a finished bonus cycle at settlement, and the surplus drops by it', async () =>
+    {
+        const { fake, betting, tx } = setup(HOUSE, { readHouseBalance: async () => 10_000_000_000n });
+        fake.seed(user(1), 1_000_000_000n);
+        fake.seedBonus(user(1), 2_000_000_000n);
+        // 5.9 of the 6 GRAM wagering already done in earlier games.
+        fake.seedRow(`bonus:${ user(1) }`, -5_900_000_000n, 'posted', 'bet');
+        fake.seedRow(`bonus:${ user(1) }`, 5_900_000_000n, 'posted', 'payout');
+        fake.seed(user(2), 0n);
+        fake.seedBonus(user(2), 2_000_000_000n);
+        fake.seat([user(1), user(2)]);
+        fake.setTable({ amount: '100000000' });
+        await betting.lockIfReady(TABLE);
+
+        const before = await betting.rakeReport();
+        expect(before.playerBalancesNano).toBe('1000000000');
+        expect(before.surplusNano).toBe('9000000000');
+
+        await settleGramIn(tx, MATCH, [0]);
+        // Winner's bonus was 2.08 after the 0.18 bonus payout; wagering hit
+        // 6 and the 1 GRAM deposit is in, so it converted at settlement.
+        expect(fake.bonusBalance(user(1))).toBe(0n);
+        expect(fake.balance(user(1))).toBe(3_080_000_000n);
+        expect(fake.bonusBalance(user(2))).toBe(1_900_000_000n);
+        expect(fake.accountSum('house:bonus')).toBe(-1_900_000_000n);
+        expect(fake.accountSum('house')).toBe(-2_080_000_000n);
+
+        const after = await betting.rakeReport();
+        expect(after.playerBalancesNano).toBe('3080000000');
+        expect(after.bonusBalancesNano).toBe('1900000000');
+        // The surplus fell by exactly the converted amount: converted Gram
+        // is Gram the house wallet now owes.
+        expect(after.surplusNano).toBe('6920000000');
     });
 });

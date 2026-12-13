@@ -260,6 +260,15 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
     // caller controls.
     const secureCookies = config.origin.startsWith('https://');
 
+    // The bonus gates, read once and handed to every place conversion is
+    // checked: state reads, deposit posting, settlement, grants, withdrawals.
+    const gramGateNanoOr = (text: string | undefined, fallback: string): bigint =>
+        gramDecimalToNano(text || fallback) ?? gramDecimalToNano(fallback) as bigint;
+    const gramGates = {
+        depositGateNano: gramGateNanoOr(config.gramWithdrawDepositMin || config.gramWithdrawDepositGate, '1'),
+        wagerMultiplierBps: Math.round(Number(config.gramBonusWagerMultiplier === '' ? '3' : config.gramBonusWagerMultiplier) * 10_000)
+    };
+
     const social = createSocialService(db);
     const franking = createFranking(config.secret);
     const chat = createChatService(db, social, franking);
@@ -1056,7 +1065,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         live?.tableChanged(row.id, [...await table.peopleAt(row.id), ...also]);
     };
 
-    const match = createMatchService(db, achieve, ENGINES, shop.looksAt, reward);
+    const match = createMatchService(db, achieve, ENGINES, shop.looksAt, reward, gramGates);
 
     const tournaments = createTournamentService(db, { seat: table.seatForTournament, deal: match.dealTournament });
     const tournamentStaff = createTournamentStaff(db, tournaments, owners);
@@ -2440,6 +2449,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         stakeTiersNano: gramTiers.map((tier) => tier.toString()),
         rakeBps: gramRakeBps,
         welcomeBonusNano: gramNanoOr(config.gramWelcomeBonus, DEFAULT_WELCOME_BONUS_GRAM),
+        gates: gramGates,
         note
     });
 
@@ -2456,8 +2466,8 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         network: gramNetwork,
         minNano: gramNanoOr(config.gramWithdrawMin, '0.1'),
         feeNano: gramNanoOr(config.gramWithdrawFee, '0.01'),
-        depositGateNano: gramNanoOr(config.gramWithdrawDepositMin || config.gramWithdrawDepositGate, '1'),
-        wagerMultiplierBps: Math.round(Number(config.gramBonusWagerMultiplier === '' ? '3' : config.gramBonusWagerMultiplier) * 10_000),
+        depositGateNano: gramGates.depositGateNano,
+        wagerMultiplierBps: gramGates.wagerMultiplierBps,
         sender: () => houseWalletSender({
             mnemonic: config.tonHouseWalletMnemonic ?? '',
             version: (config.tonHouseWalletVersion || 'v5r1') as HouseWalletVersion,
@@ -2469,7 +2479,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
         note
     });
 
-    const gramGrants = createGramGrants(db, { network: gramNetwork, note });
+    const gramGrants = createGramGrants(db, { network: gramNetwork, gates: gramGates, note });
 
     const identity = createIdentityService(db, {
         origin: config.origin,

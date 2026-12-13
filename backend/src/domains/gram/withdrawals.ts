@@ -2,9 +2,10 @@ import type { DataSource, EntityManager } from 'typeorm';
 
 import { rowsOf } from '../../lib/rows.ts';
 import { tableRefusal } from '../table/service.ts';
-import { insertLedgerPairs } from './betting.ts';
+import { bonusProgress, convertBonusIn, maybeConvertBonus } from './bonus.ts';
+import { insertLedgerPairs } from './ledger.ts';
 import type { GramSender } from './house-wallet.ts';
-import { bonusAccount, HOUSE_ACCOUNT, nanoOf, userAccount } from './policy.ts';
+import { bonusAccount, HOUSE_ACCOUNT, nanoOf, userAccount, type BonusGates } from './policy.ts';
 import { tonAddressFriendly, type TonNetwork } from './ton-proof.ts';
 
 /**
@@ -30,15 +31,18 @@ export interface GramWithdrawalsConfig
     /**
      * The deposit gate: an account that has held bonus Gram may not withdraw
      * until its posted real deposits total this much or more (default 1 GRAM) -
-     * bonus winnings wait until the player has charged the account once.
-     * Zero turns the gate off.
+     * bonus winnings wait until the player has charged the account once, and
+     * the remaining bonus itself converts to withdrawable balance once this
+     * and the wagering requirement are both met (see bonus.ts). Zero turns
+     * the gate off.
      */
     depositGateNano?: bigint;
     /**
-     * Wagering requirement, as basis points of bonus granted (30000 = 3x):
-     * bonus winnings unlock only once bonus-funded stakes wagered reach this
-     * multiple of all bonus ever granted (welcome + admin). Refunded stakes
-     * do not count. Zero turns it off.
+     * Wagering requirement, as basis points of bonus granted in the current
+     * cycle (30000 = 3x): withdrawals unlock, and the remaining bonus
+     * converts, only once bonus-funded stakes wagered in the cycle reach
+     * this multiple of bonus granted in it (welcome + admin). Refunded
+     * stakes do not count. Zero turns it off.
      */
     wagerMultiplierBps?: number;
     /**
@@ -95,7 +99,7 @@ export interface GramHistoryView
      * which carries the pending/sent/failed state the ledger row cannot.
      */
     entries: {
-        kind: 'deposit' | 'bet' | 'payout' | 'refund' | 'fee' | 'bonus' | 'adjustment';
+        kind: 'deposit' | 'bet' | 'payout' | 'refund' | 'fee' | 'bonus' | 'adjustment' | 'bonus-convert';
         /** True when the movement was virtual bonus Gram, not the withdrawable balance. */
         bonus: boolean;
         deltaNano: string;
@@ -305,64 +309,31 @@ export function createGramWithdrawals(db: DataSource, config: GramWithdrawalsCon
         ))[0]?.balance ?? '0');
 
     const depositGateNano = config.depositGateNano ?? 1_000_000_000n;
-
-    /**
-     * Whether the deposit gate holds this account: it has been granted bonus
-     * Gram (welcome or admin) and has not yet made a posted real deposit at
-     * or above the gate. Bonus play is never gated - only taking money out.
-     */
-    const depositRequired = async (runner: DataSource | EntityManager, me: string): Promise<boolean> =>
-    {
-        if (depositGateNano <= 0n)
-        {
-            return false;
-        }
-        const row = rowsOf<{ bonus_held: boolean; deposited: boolean }>(await runner.query(
-            `select
-                exists (select 1 from gram_ledger
-                         where network = $1 and account_key = $3 and kind = 'bonus'
-                           and status = 'posted' and delta_nano > 0) as bonus_held,
-                coalesce((select sum(delta_nano) from gram_ledger
-                           where network = $1 and account_key = $2 and kind = 'deposit'
-                             and status = 'posted' and delta_nano > 0), 0) >= $4 as deposited`,
-            [config.network, userAccount(me), bonusAccount(me), depositGateNano.toString()]
-        ))[0];
-        return row?.bonus_held === true && row?.deposited !== true;
-    };
-
-    const wagerMultiplierBps = config.wagerMultiplierBps ?? 30_000;
-
-    /**
-     * Wagering progress, read off the ledger: granted is every posted bonus
-     * credit (welcome and admin grants alike), wagered is bonus-funded stake
-     * debits minus bonus refunds, so a drawn game cannot farm the requirement
-     * risk-free. Required is the multiplier times granted, rounded up.
-     */
-    const wagering = async (runner: DataSource | EntityManager, me: string) =>
-    {
-        const row = rowsOf<{ granted: string; wagered: string }>(await runner.query(
-            `select
-                coalesce(sum(delta_nano) filter (where kind = 'bonus' and delta_nano > 0), 0)::text as granted,
-                coalesce(-sum(delta_nano) filter (where kind = 'bet' and delta_nano < 0), 0)::text as staked,
-                coalesce(sum(delta_nano) filter (where kind = 'refund' and delta_nano > 0), 0)::text as refunded
-               from gram_ledger
-              where network = $1 and account_key = $2 and status = 'posted'`,
-            [config.network, bonusAccount(me)]
-        ))[0] as unknown as { granted: string; staked: string; refunded: string } | undefined;
-        const granted = BigInt(row?.granted ?? '0');
-        const wageredRaw = BigInt(row?.staked ?? '0') - BigInt(row?.refunded ?? '0');
-        const wagered = wageredRaw > 0n ? wageredRaw : 0n;
-        const required = wagerMultiplierBps <= 0 || granted === 0n
-            ? 0n
-            : (granted * BigInt(wagerMultiplierBps) + 9_999n) / 10_000n;
-        return { granted, wagered, required, remaining: required > wagered ? required - wagered : 0n };
+    const gates: BonusGates = {
+        depositGateNano,
+        wagerMultiplierBps: config.wagerMultiplierBps ?? 30_000
     };
 
     return {
         async withdrawInfo(me: string): Promise<GramWithdrawInfoView>
         {
-            const [house, destination, balance, gated, wager] = await Promise.all([
-                sender(), linkedWallet(me), balanceOf(me), depositRequired(db, me), wagering(db, me)
+            // A finished bonus cycle converts before the figures are read,
+            // so the balance and progress shown are the post-conversion
+            // ones. A conversion failure logs and the info still serves.
+            try
+            {
+                await maybeConvertBonus(db, config.network, me, gates, config.note);
+            }
+            catch (error)
+            {
+                config.note?.('gram bonus conversion failed', {
+                    network: config.network,
+                    reason: (error as { code?: string }).code
+                        ?? (error instanceof Error ? error.message.slice(0, 200) : 'unknown')
+                }, 'warn');
+            }
+            const [house, destination, balance, progress] = await Promise.all([
+                sender(), linkedWallet(me), balanceOf(me), bonusProgress(db, config.network, me, gates)
             ]);
             return {
                 network: config.network,
@@ -370,11 +341,11 @@ export function createGramWithdrawals(db: DataSource, config: GramWithdrawalsCon
                 minNano: config.minNano.toString(),
                 feeNano: config.feeNano.toString(),
                 balanceNano: balance.toString(),
-                depositRequired: gated,
+                depositRequired: progress.depositRequired,
                 depositGateNano: depositGateNano.toString(),
-                wageredNano: wager.wagered.toString(),
-                wageringRequiredNano: wager.required.toString(),
-                wageringRemainingNano: wager.remaining.toString(),
+                wageredNano: progress.wageredNano.toString(),
+                wageringRequiredNano: progress.requiredNano.toString(),
+                wageringRemainingNano: progress.remainingNano.toString(),
                 ...(destination === undefined
                     ? {}
                     : { destination: { address: tonAddressFriendly(destination, config.network), rawAddress: destination } })
@@ -418,6 +389,11 @@ export function createGramWithdrawals(db: DataSource, config: GramWithdrawalsCon
                     return existing;
                 }
 
+                // Convert a finished bonus cycle first, in this
+                // transaction, so the balance checked below already holds
+                // the converted Gram the player is withdrawing against.
+                await convertBonusIn(tx, config.network, me, gates, config.note);
+
                 const standing = rowsOf<{
                     is_minor: boolean; is_suspended: boolean; destination: string | null; balance: string;
                 }>(await tx.query(
@@ -435,17 +411,17 @@ export function createGramWithdrawals(db: DataSource, config: GramWithdrawalsCon
                 {
                     throw tableRefusal('gram-ineligible', 'Withdrawing Gram needs a linked TON wallet and an adult, unsuspended account.');
                 }
-                const wager = await wagering(tx, me);
-                if (wager.remaining > 0n)
+                const progress = await bonusProgress(tx, config.network, me, gates);
+                if (progress.remainingNano > 0n)
                 {
                     throw tableRefusal('gram-wagering',
-                        `Bonus winnings unlock after wagering ${ Number(wager.required) / 1e9 } GRAM of bonus stakes `
-                        + `(${ Number(wager.remaining) / 1e9 } GRAM to go) and depositing real Gram once.`
+                        `Bonus converts to withdrawable Gram after wagering ${ Number(progress.requiredNano) / 1e9 } GRAM of bonus stakes `
+                        + `(${ Number(progress.remainingNano) / 1e9 } GRAM to go) and depositing real Gram once.`
                     );
                 }
-                if (await depositRequired(tx, me))
+                if (progress.depositRequired)
                 {
-                    throw tableRefusal('gram-deposit-first', 'Deposit Gram once before withdrawing: bonus winnings unlock after your first real deposit.');
+                    throw tableRefusal('gram-deposit-first', 'Deposit Gram once before withdrawing: bonus converts after your first real deposit and completed wagering.');
                 }
                 if (BigInt(standing.balance) < amount)
                 {
@@ -607,7 +583,9 @@ export function createGramWithdrawals(db: DataSource, config: GramWithdrawalsCon
             ));
             return {
                 entries: entries.map((row) => ({
-                    kind: row.kind,
+                    // A conversion's two rows read as what they are, not as
+                    // a generic adjustment.
+                    kind: row.reference.startsWith('bonus-convert') ? 'bonus-convert' as const : row.kind,
                     bonus: row.bonus,
                     deltaNano: row.delta_nano,
                     status: row.status,

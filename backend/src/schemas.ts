@@ -435,7 +435,7 @@ export const gramState = object({
     /** Posted ledger balance, nanoGram. This is the withdrawable money. */
     balanceNano: string(),
 
-    /** Virtual bonus balance, nanoGram: playable at Gram tables, never withdrawable itself. */
+    /** Virtual bonus balance, nanoGram: playable at Gram tables; converts to balance once its cycle is wagered and the deposit gate is met. */
     bonusNano: string(),
 
     /** Deposits seen on chain but not yet posted, nanoGram. */
@@ -592,7 +592,7 @@ export type GramWithdrawal = Infer<typeof gramWithdrawal>;
  */
 export const gramHistory = object({
     entries: array(object({
-        kind: enumOf(['deposit', 'bet', 'payout', 'refund', 'fee', 'bonus', 'adjustment']),
+        kind: enumOf(['deposit', 'bet', 'payout', 'refund', 'fee', 'bonus', 'adjustment', 'bonus-convert']),
 
         /** True when the movement was virtual bonus Gram, not the withdrawable balance. */
         bonus: boolean(),
@@ -645,8 +645,10 @@ export const adminGramRake = object({
 export type AdminGramRake = Infer<typeof adminGramRake>;
 
 /**
- * An admin giving a player free Gram. `bonus` is virtual - playable, never
- * withdrawable itself; `real` is withdrawable balance the house wallet backs.
+ * An admin giving a player free Gram. `bonus` is virtual - playable, and
+ * converts to withdrawable balance once its wagering cycle completes and
+ * the deposit gate is met; `real` is withdrawable balance the house wallet
+ * backs from the start.
  * `requestId` is the client's uuid for this grant: sending it again answers
  * the same grant instead of giving twice.
  */

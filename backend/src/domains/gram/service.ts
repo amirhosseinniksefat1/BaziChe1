@@ -5,7 +5,8 @@ import type { DataSource } from 'typeorm';
 
 import { rowsOf } from '../../lib/rows.ts';
 import { tonApiTransferReader, type HouseTransferReader } from './deposits.ts';
-import { BONUS_HOUSE_ACCOUNT, bonusAccount, userAccount } from './policy.ts';
+import { maybeConvertBonus } from './bonus.ts';
+import { BONUS_HOUSE_ACCOUNT, bonusAccount, userAccount, type BonusGates } from './policy.ts';
 import {
     tonAddressFriendly,
     tonAddressRaw,
@@ -62,6 +63,8 @@ export interface GramConfig
      * ever per network. Zero turns it off; bonus already granted stays.
      */
     welcomeBonusNano?: bigint;
+    /** The bonus conversion gates: wagering multiple and qualifying deposit. */
+    gates?: BonusGates;
     note?: (event: string, fields: Record<string, unknown>, level?: 'info' | 'warn') => void;
 }
 
@@ -77,7 +80,7 @@ export interface GramStateView
     network: TonNetwork;
     wallet?: GramWalletView;
     balanceNano: string;
-    /** Virtual bonus balance, nanoGram: playable at Gram tables, never withdrawable. */
+    /** Virtual bonus balance, nanoGram: playable at Gram tables, converts to balance once its cycle is wagered and the deposit gate is met. */
     bonusNano: string;
     /** Deposits seen but not yet posted, nanoGram. */
     pendingNano: string;
@@ -241,6 +244,23 @@ export function createGramService(
             // Log it and serve the state without the bonus; the grant is
             // attempted again on the next read, and lands then if whatever
             // refused it has gone.
+            // A finished bonus cycle converts on read, before the welcome
+            // grant is attempted, so a welcome bonus landing today is never
+            // swept into a conversion it was not wagered for. Same
+            // resilience as the grant: a conversion failure logs and the
+            // state still serves, conversion retrying on the next read.
+            try
+            {
+                await maybeConvertBonus(db, config.network, userId, config.gates, config.note);
+            }
+            catch (error)
+            {
+                config.note?.('gram bonus conversion failed', {
+                    network: config.network,
+                    reason: (error as { code?: string }).code
+                        ?? (error instanceof Error ? error.message.slice(0, 200) : 'unknown')
+                }, 'warn');
+            }
             try
             {
                 await grantWelcomeBonus(userId);
@@ -433,10 +453,16 @@ export function createGramService(
                 `update gram_ledger set status = 'posted', posted_at = now()
                  where network = $1 and kind = 'deposit' and status = 'pending'
                    and created_at < now() - ($2 || ' seconds')::interval
-                 returning pair_id`,
+                 returning pair_id, user_id`,
                 [config.network, String(confirmSeconds)]
             );
             let posted = new Set(rowsOf<{ pair_id: string }>(aged).map((row) => row.pair_id)).size;
+            // Accounts whose deposit just posted: their bonus may now convert.
+            const postedFor = new Set(
+                rowsOf<{ user_id: string | null }>(aged)
+                    .map((row) => row.user_id)
+                    .filter((userId): userId is string => userId !== null)
+            );
 
             const transfers = await readTransfers(houseRaw);
             let credited = 0;
@@ -510,8 +536,29 @@ export function createGramService(
                     if (rowsOf(done).length > 0)
                     {
                         posted += 1;
+                        postedFor.add(userId);
                         config.note?.('gram deposit posted', { network: config.network, amountNano: transfer.valueNano.toString() });
                     }
+                }
+            }
+
+            // A deposit posting is one of the moments a bonus cycle can
+            // complete: convert for everyone it just credited. A failure
+            // here never un-posts the deposit; the player's next state
+            // read retries the conversion.
+            for (const userId of postedFor)
+            {
+                try
+                {
+                    await maybeConvertBonus(db, config.network, userId, config.gates, config.note);
+                }
+                catch (error)
+                {
+                    config.note?.('gram bonus conversion failed', {
+                        network: config.network,
+                        reason: (error as { code?: string }).code
+                            ?? (error instanceof Error ? error.message.slice(0, 200) : 'unknown')
+                    }, 'warn');
                 }
             }
 

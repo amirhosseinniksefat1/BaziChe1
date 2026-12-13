@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 
 import { parseTonApiBalance, parseTonApiTransaction, type IncomingTransfer } from '../src/domains/gram/deposits.ts';
 import { createGramService } from '../src/domains/gram/service.ts';
@@ -15,6 +15,8 @@ interface LedgerRow
     pairId: string;
     accountKey: string;
     userId: string | null;
+    kind: string;
+    reference: string;
     status: string;
     delta: bigint;
     key: string;
@@ -57,6 +59,25 @@ const fakeDb = () =>
         {
             return [];
         }
+        if (sql.includes('insert into gram_ledger') && sql.includes("'posted', $"))
+        {
+            for (let at = 0; at < params.length; at += 8)
+            {
+                const key = String(params[at + 6]);
+                if (ledger.some((row) => row.key === key))
+                {
+                    throw Object.assign(new Error('unique'), { code: '23505' });
+                }
+                ledger.push({
+                    pairId: String(params[at]), accountKey: String(params[at + 2]),
+                    userId: params[at + 3] === null ? null : String(params[at + 3]),
+                    kind: String(params[at + 4]), reference: String(params[at + 7]),
+                    status: 'posted', delta: BigInt(String(params[at + 5])),
+                    key, createdAt: clock
+                });
+            }
+            return [];
+        }
         if (sql.includes('insert into gram_ledger'))
         {
             if (ledger.some((row) => row.key === String(params[5])))
@@ -66,11 +87,13 @@ const fakeDb = () =>
             ledger.push(
                 {
                     pairId: String(params[0]), accountKey: String(params[2]),
-                    userId: String(params[3]), status: 'pending',
+                    userId: String(params[3]), kind: 'deposit', reference: String(params[6]),
+                    status: 'pending',
                     delta: BigInt(String(params[4])), key: String(params[5]), createdAt: clock
                 },
                 {
                     pairId: String(params[0]), accountKey: 'house', userId: null,
+                    kind: 'deposit', reference: String(params[6]),
                     status: 'pending', delta: BigInt(String(params[7])),
                     key: String(params[8]), createdAt: clock
                 }
@@ -79,13 +102,13 @@ const fakeDb = () =>
         }
         if (sql.includes('update gram_ledger') && sql.includes('created_at <'))
         {
-            const done: { pair_id: string }[] = [];
+            const done: { pair_id: string; user_id: string | null }[] = [];
             for (const row of ledger)
             {
                 if (row.status === 'pending' && clock - row.createdAt > Number(params[1]))
                 {
                     row.status = 'posted';
-                    done.push({ pair_id: row.pairId });
+                    done.push({ pair_id: row.pairId, user_id: row.userId });
                 }
             }
             return done;
@@ -93,16 +116,48 @@ const fakeDb = () =>
         if (sql.includes('update gram_ledger'))
         {
             const pair = ledger.find((row) => row.key === String(params[0]))?.pairId;
-            const done: { pair_id: string }[] = [];
+            const done: { pair_id: string; user_id: string | null }[] = [];
             for (const row of ledger)
             {
                 if (row.pairId === pair && row.status === 'pending')
                 {
                     row.status = 'posted';
-                    done.push({ pair_id: row.pairId });
+                    done.push({ pair_id: row.pairId, user_id: row.userId });
                 }
             }
             return done;
+        }
+        if (sql.includes('pg_advisory_xact_lock'))
+        {
+            return [];
+        }
+        if (sql.includes("reference like 'bonus-convert:%'"))
+        {
+            return ledger
+                .filter((row) => row.accountKey === 'house:bonus' && row.userId === String(params[2])
+                    && row.kind === 'adjustment' && row.reference.startsWith('bonus-convert:'))
+                .map((row) => ({ reference: row.reference }));
+        }
+        if (sql.includes('as granted_total'))
+        {
+            const rows = ledger.filter((row) => row.status === 'posted'
+                && (row.accountKey === String(params[1]) || row.accountKey === String(params[2])));
+            const total = (account: string, kind: string, sign: 1n | -1n) => rows
+                .filter((row) => row.accountKey === account && row.kind === kind
+                    && (sign > 0n ? row.delta > 0n : row.delta < 0n))
+                .reduce((sum, row) => sum + (sign > 0n ? row.delta : -row.delta), 0n)
+                .toString();
+            return [{
+                granted_total: total(String(params[2]), 'bonus', 1n),
+                staked_total: total(String(params[2]), 'bet', -1n),
+                refunded_total: total(String(params[2]), 'refund', 1n),
+                bonus_balance: rows
+                    .filter((row) => row.accountKey === String(params[2]))
+                    .reduce((sum, row) => sum + row.delta, 0n)
+                    .toString(),
+                deposited_total: total(String(params[1]), 'deposit', 1n),
+                open_bonus_bet: false
+            }];
         }
         if (sql.includes('from gram_ledger'))
         {
@@ -117,9 +172,21 @@ const fakeDb = () =>
     };
 
     return {
-        db: { query } as unknown as DataSource,
+        db: {
+            query,
+            transaction: async <T>(work: (tx: EntityManager) => Promise<T>): Promise<T> =>
+                await work({ query } as unknown as EntityManager)
+        } as unknown as DataSource,
         ledger,
-        setClock: (seconds: number) => { clock = seconds; }
+        setClock: (seconds: number) => { clock = seconds; },
+        seedRow(accountKey: string, userId: string, kind: string, delta: bigint)
+        {
+            ledger.push({
+                pairId: `seed-${ ledger.length }`, accountKey, userId, kind,
+                reference: 'seed', status: 'posted', delta,
+                key: `seed-row:${ ledger.length }`, createdAt: clock
+            });
+        }
     };
 };
 
@@ -236,6 +303,26 @@ describe('gram deposits', () =>
         const posted = await gram.state('user-1');
         expect(posted.balanceNano).toBe('500000000');
         expect(posted.pendingNano).toBe('0');
+    });
+
+    it('converts a finished bonus cycle when the qualifying deposit posts', async () =>
+    {
+        const me = '00000000-0000-4000-8000-000000000001';
+        const { gram, ledger, seedRow, setTransfers } = setup();
+        const { memo } = await gram.depositInfo(me);
+        seedRow(`bonus:${ me }`, me, 'bonus', 2_000_000_000n);
+        seedRow(`bonus:${ me }`, me, 'bet', -6_000_000_000n);
+        seedRow(`bonus:${ me }`, me, 'payout', 6_000_000_000n);
+        setTransfers([transfer({ comment: memo, valueNano: 1_000_000_000n })]);
+
+        expect(await gram.sweepDeposits()).toMatchObject({ credited: 1, posted: 1 });
+        const sum = (account: string) => ledger
+            .filter((row) => row.accountKey === account && row.status === 'posted')
+            .reduce((total, row) => total + row.delta, 0n);
+        expect(sum(`bonus:${ me }`)).toBe(0n);
+        // The 1 GRAM deposit plus the 2 GRAM converted bonus.
+        expect(sum(`user:${ me }`)).toBe(3_000_000_000n);
+        expect((await gram.state(me)).balanceNano).toBe('3000000000');
     });
 
     it('checkDeposits scans and answers with the refreshed state', async () =>

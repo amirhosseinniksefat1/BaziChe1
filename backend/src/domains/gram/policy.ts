@@ -18,10 +18,10 @@
  *    way out. Deliberately separate from `house:rake`, so "what did we earn"
  *    is never entangled with "what do we owe".
  *  - `bonus:<uuid>` - a player's VIRTUAL bonus balance: welcome bonus and
- *    admin bonus grants. Playable at Gram tables, never withdrawable itself.
- *    Its counterpart is `house:bonus`, which goes negative by exactly the
- *    bonus outstanding; no chain money backs it and the owner's surplus must
- *    never count it as owed.
+ *    admin bonus grants. Playable at Gram tables; withdrawable only after it
+ *    converts (below). Its counterpart is `house:bonus`, which goes negative
+ *    by exactly the bonus outstanding; no chain money backs it and the
+ *    owner's surplus must never count it as owed.
  *
  * THE BONUS RULES, because virtual money beside real money is where books go
  * wrong. A stake debits bonus first, then real, and the bet's ledger rows
@@ -36,6 +36,17 @@
  * that has held bonus may not withdraw at all until it has made at least
  * one posted real deposit (see withdrawals.ts): winnings wait until the
  * player has charged the account once.
+ *
+ * CONVERSION. Once a bonus cycle is fully wagered (bonus-funded stakes,
+ * refunds excluded, reach the configured multiple of bonus granted in the
+ * cycle) AND the deposit gate is met, the remaining bonus balance converts
+ * into withdrawable real balance - the player's example: 2 bonus left plus
+ * 6 of winnings shows 8 withdrawable. Conversion extinguishes the virtual
+ * money (`bonus:<user> -> house:bonus`) and books a real claim against the
+ * house float (`house -> user:<user>`), so the ledger still sums to zero
+ * and the owner's surplus drops by the converted amount: converted Gram is
+ * Gram the house wallet now owes. A later bonus grant starts a fresh
+ * wagering cycle; the deposit gate, once met, stays met. See `bonus.ts`.
  */
 
 export const NANO_PER_GRAM = 1_000_000_000n;
@@ -63,6 +74,23 @@ export const MAX_RAKE_BPS = 2000;
 
 /** The welcome bonus every account gets once, while configuration says nothing. */
 export const DEFAULT_WELCOME_BONUS_GRAM = '2';
+
+/**
+ * The two gates a bonus cycle must pass before the remaining bonus converts
+ * to withdrawable balance and withdrawals unlock: posted real deposits
+ * totalling at least this much (nanoGram), and bonus-funded stakes wagered
+ * reaching this multiple of bonus granted in the cycle (basis points,
+ * 30000 = 3x). Zero on either turns that gate off.
+ */
+export interface BonusGates
+{
+    depositGateNano?: bigint;
+    wagerMultiplierBps?: number;
+}
+
+export const DEFAULT_DEPOSIT_GATE_NANO = 1_000_000_000n;
+
+export const DEFAULT_WAGER_MULTIPLIER_BPS = 30_000;
 
 /** The most one admin grant may give, nanoGram: a sanity bound on a fat finger, not a policy. */
 export const MAX_GRANT_NANO = 1_000_000_000_000n;

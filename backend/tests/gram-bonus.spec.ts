@@ -95,6 +95,31 @@ const fakeDb = () =>
                 ? []
                 : [{ account_key: held.accountKey, delta_nano: held.delta.toString(), kind: held.kind }];
         }
+        if (sql.includes("reference like 'bonus-convert:%'"))
+        {
+            return ledger
+                .filter((row) => row.accountKey === 'house:bonus' && row.userId === String(params[2])
+                    && row.kind === 'adjustment' && row.reference.startsWith('bonus-convert:'))
+                .map((row) => ({ reference: row.reference }));
+        }
+        if (sql.includes('as granted_total'))
+        {
+            const rows = ledger.filter((row) => row.status === 'posted'
+                && (row.accountKey === String(params[1]) || row.accountKey === String(params[2])));
+            const total = (account: string, kind: string, sign: 1n | -1n) => rows
+                .filter((row) => row.accountKey === account && row.kind === kind
+                    && (sign > 0n ? row.delta > 0n : row.delta < 0n))
+                .reduce((sum, row) => sum + (sign > 0n ? row.delta : -row.delta), 0n)
+                .toString();
+            return [{
+                granted_total: total(String(params[2]), 'bonus', 1n),
+                staked_total: total(String(params[2]), 'bet', -1n),
+                refunded_total: total(String(params[2]), 'refund', 1n),
+                bonus_balance: sum(String(params[2])).toString(),
+                deposited_total: total(String(params[1]), 'deposit', 1n),
+                open_bonus_bet: false
+            }];
+        }
         if (sql.includes('from gram_wallets'))
         {
             return [];
@@ -148,6 +173,13 @@ const fakeDb = () =>
         seed(over: Partial<{ handle: string; minor: boolean; suspended: boolean }> = {})
         {
             users.set(ME, { handle: 'player', minor: false, suspended: false, ...over });
+        },
+        seedRow(accountKey: string, kind: string, delta: bigint, reference = 'seed')
+        {
+            ledger.push({
+                accountKey, userId: accountKey.includes(':') ? accountKey.split(':')[1] : null,
+                kind, status: 'posted', delta, key: `seed-row:${ ledger.length }`, reference
+            });
         }
     };
 };
@@ -351,5 +383,114 @@ describe('gram admin grants', () =>
         expect(may('owner', 'money')).toBe(true);
         expect(may('moderator', 'money')).toBe(false);
         expect(may(null, 'money')).toBe(false);
+    });
+});
+
+describe('gram bonus conversion', () =>
+{
+    const actor = { id: ADMIN, handle: 'owner', role: 'admin' as const };
+
+    /** A finished cycle: 2 bonus granted, 6 wagered, 2 bonus left, 6 real won, 1 deposited. */
+    const finished = (fake: ReturnType<typeof fakeDb>) =>
+    {
+        fake.seed();
+        fake.seedRow(`user:${ ME }`, 'deposit', 1_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'bonus', 2_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'bet', -6_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'payout', 6_000_000_000n);
+        fake.seedRow(`user:${ ME }`, 'payout', 6_000_000_000n);
+    };
+
+    it('converts the remaining bonus once wagering and the deposit gate are met', async () =>
+    {
+        const fake = fakeDb();
+        finished(fake);
+        const gram = gramOf(fake, 0n);
+
+        const state = await gram.state(ME);
+        // 1 deposited + 6 won + 2 converted bonus, all withdrawable now.
+        expect(state.balanceNano).toBe('9000000000');
+        expect(state.bonusNano).toBe('0');
+        // The virtual money extinguished and a real claim booked: the
+        // conversion pairs sum to zero and house:bonus stops owing it.
+        expect(fake.sum(`bonus:${ ME }`)).toBe(0n);
+        expect(fake.sum('house:bonus')).toBe(2_000_000_000n);
+        expect(fake.sum('house')).toBe(-2_000_000_000n);
+        const conversion = fake.ledger.filter((row) => row.reference.startsWith('bonus-convert'));
+        expect(conversion).toHaveLength(4);
+        expect(conversion.reduce((total, row) => total + row.delta, 0n)).toBe(0n);
+
+        // Idempotent: reading again converts nothing more.
+        const again = await gram.state(ME);
+        expect(again.balanceNano).toBe('9000000000');
+        expect(fake.ledger.filter((row) => row.reference.startsWith('bonus-convert'))).toHaveLength(4);
+    });
+
+    it('does not convert before the wagering or the deposit gate is met', async () =>
+    {
+        const shortWager = fakeDb();
+        shortWager.seed();
+        shortWager.seedRow(`user:${ ME }`, 'deposit', 1_000_000_000n);
+        shortWager.seedRow(`bonus:${ ME }`, 'bonus', 2_000_000_000n);
+        shortWager.seedRow(`bonus:${ ME }`, 'bet', -5_900_000_000n);
+        shortWager.seedRow(`bonus:${ ME }`, 'payout', 5_900_000_000n);
+        const wagerState = await gramOf(shortWager, 0n).state(ME);
+        expect(wagerState.bonusNano).toBe('2000000000');
+        expect(wagerState.balanceNano).toBe('1000000000');
+
+        const shortDeposit = fakeDb();
+        shortDeposit.seed();
+        shortDeposit.seedRow(`user:${ ME }`, 'deposit', 500_000_000n);
+        shortDeposit.seedRow(`bonus:${ ME }`, 'bonus', 2_000_000_000n);
+        shortDeposit.seedRow(`bonus:${ ME }`, 'bet', -6_000_000_000n);
+        shortDeposit.seedRow(`bonus:${ ME }`, 'payout', 6_000_000_000n);
+        const gram = gramOf(shortDeposit, 0n);
+        expect((await gram.state(ME)).bonusNano).toBe('2000000000');
+
+        // The deposit that reaches 1 GRAM total lets the next read convert.
+        shortDeposit.seedRow(`user:${ ME }`, 'deposit', 500_000_000n);
+        const converted = await gram.state(ME);
+        expect(converted.bonusNano).toBe('0');
+        expect(converted.balanceNano).toBe('3000000000');
+    });
+
+    it('starts a fresh wagering cycle for a grant after conversion', async () =>
+    {
+        const fake = fakeDb();
+        finished(fake);
+        const gram = gramOf(fake, 0n);
+        await gram.state(ME);
+
+        const grants = createGramGrants(fake.db, { network: 'testnet' });
+        const given = await grants.grant(actor, {
+            handle: 'player', amountNano: '1000000000', kind: 'bonus',
+            requestId: REQUEST, reason: 'second gift'
+        });
+        expect(given.bonusNano).toBe('1000000000');
+
+        // The new bonus does not convert on the old cycle's wagering.
+        expect((await gram.state(ME)).bonusNano).toBe('1000000000');
+
+        // Wager the new cycle's 3x and it converts; the deposit gate,
+        // already met, stays met.
+        fake.seedRow(`bonus:${ ME }`, 'bet', -3_000_000_000n);
+        fake.seedRow(`bonus:${ ME }`, 'payout', 3_000_000_000n);
+        const state = await gram.state(ME);
+        expect(state.bonusNano).toBe('0');
+        expect(state.balanceNano).toBe('10000000000');
+    });
+
+    it('converts a finished cycle before a grant lands, never sweeping the grant in', async () =>
+    {
+        const fake = fakeDb();
+        finished(fake);
+        const grants = createGramGrants(fake.db, { network: 'testnet' });
+        const given = await grants.grant(actor, {
+            handle: 'player', amountNano: '1000000000', kind: 'bonus',
+            requestId: REQUEST, reason: 'another gift'
+        });
+        // Old 2 converted, new 1 still bonus.
+        expect(given.balanceNano).toBe('9000000000');
+        expect(given.bonusNano).toBe('1000000000');
     });
 });

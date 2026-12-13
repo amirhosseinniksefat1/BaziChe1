@@ -12,6 +12,7 @@ import { TableStake } from '../../entities/table-stake.entity.ts';
 import { User } from '../../entities/user.entity.ts';
 import { maskOf } from '../stake/policy.ts';
 import { refundGramIn, settleGramIn } from '../gram/betting.ts';
+import type { BonusGates } from '../gram/policy.ts';
 import { clockOf } from '../table/clocks.ts';
 import { gameOff, gameOn, lockTable, stillLocking, tableRefusal } from '../table/service.ts';
 import { hmacSha256, keccak, pickBelow } from '../../lib/crypto.ts';
@@ -193,7 +194,7 @@ export const sameTurn = (engine: Engine, before: unknown, after: unknown) =>
 /** Nobody chose anything: every seat plays in Classic. */
 const CLASSIC: LooksReader = async (_runner, _game, userIds) => new Map(userIds.map((id) => [id, {}]));
 
-export function createMatchService(db: DataSource, achieve: AchieveService, engines: readonly Engine[] = ENGINES, looksOf: LooksReader = CLASSIC, reward?: QuestProgressHook)
+export function createMatchService(db: DataSource, achieve: AchieveService, engines: readonly Engine[] = ENGINES, looksOf: LooksReader = CLASSIC, reward?: QuestProgressHook, gramGates: BonusGates = {})
 {
     const recorder = createRecorder(achieve, reward);
 
@@ -503,7 +504,7 @@ export function createMatchService(db: DataSource, achieve: AchieveService, engi
             // A Gram bet settles here, in the finish's own transaction: payout,
             // refund and rake pairs beside the result, exactly once. A match
             // with no Gram bet answers null and moves nothing.
-            await settleGramIn(tx, match.id, ending.winners);
+            await settleGramIn(tx, match.id, ending.winners, gramGates);
         }
 
         return rewardEffects;
@@ -1096,7 +1097,7 @@ export function createMatchService(db: DataSource, achieve: AchieveService, engi
             await tx.getRepository(MatchPlayer).update({ matchId }, { result: 'void', xp: 0 });
             await tx.getRepository(TableSeat).update({ tableId: held.tableId, ready: true }, { ready: false });
             await tx.getRepository(Escrow).update({ matchId, state: 'open' }, { state: 'refunding', updatedAt: () => 'now()' });
-            await refundGramIn(tx, matchId);
+            await refundGramIn(tx, matchId, gramGates);
 
             return { tableId: held.tableId, game: held.game, before: held.rev };
         },

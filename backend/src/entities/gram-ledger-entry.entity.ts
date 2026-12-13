@@ -19,8 +19,10 @@ import { User } from './user.entity.ts';
  *  - `kind` says why: deposit (chain -> balance), withdrawal (balance -> chain), bet
  *    (balance -> pot), payout (pot -> balance), refund (a bet given back), fee (the
  *    house's cut), bonus (virtual Gram granted: welcome bonus or an admin's gift,
- *    playable but never withdrawable - see `policy.ts`), adjustment (a correction,
- *    written by a person, with the reason in `reference`).
+ *    playable, converting to withdrawable balance once its wagering cycle
+ *    and the deposit gate complete - see `policy.ts`), adjustment (a
+ *    correction written by a person, or a bonus conversion, with the reason
+ *    in `reference`).
  *  - `status` is pending -> posted, or reversed. Only posted rows count toward a balance.
  *    A deposit is pending until its transaction is confirmed on chain; a withdrawal is
  *    pending (and the balance already debited by its posted pair - see the withdrawal
