@@ -297,6 +297,11 @@ const said = (row: LogRow, locale: LocaleApi) =>
         });
     }
 
+    if (row.kind === 'delete')
+    {
+        return locale.t('admin.log.line.delete', slots);
+    }
+
     if (row.kind === 'tournament')
     {
         // A name is what somebody typed; braces in it must not read as somebody else's handle.

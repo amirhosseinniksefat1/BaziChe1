@@ -56,7 +56,11 @@ export const STAFF_REFUSALS = {
     'staff-tournament-few': 409,
     'staff-tournament-time': 422,
     'staff-tournament-player': 409,
-    'staff-rate': 422
+    'staff-rate': 422,
+    'staff-delete-balance': 409,
+    'staff-delete-pending': 409,
+    'staff-delete-bet': 409,
+    'staff-delete-escrow': 409
 } as const satisfies Record<string, 404 | 409 | 422>;
 
 export type StaffRefusal = keyof typeof STAFF_REFUSALS;

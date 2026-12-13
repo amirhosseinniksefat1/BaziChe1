@@ -1721,7 +1721,7 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
 
     const team = createStaffService(db, shownOwners);
 
-    const accounts = createPeopleService(db, owners, shownOwners, config.origin);
+    const accounts = createPeopleService(db, owners, shownOwners, config.origin, config.adminTelegramId ?? '');
 
     const desk = createReportsService(db, shownOwners);
 
@@ -3204,6 +3204,24 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
                 }
 
                 return await personOf(handle);
+            },
+
+            async deleteAccount(me, handle, input)
+            {
+                const actor = await ableTo(me, 'deleteAccount');
+
+                if (actor === null)
+                {
+                    return null;
+                }
+
+                const { id, handle: gone, sessions } = await accounts.remove(actor, handle, input.reason);
+
+                live?.sessionsRevoked(sessions);
+                live?.edgesChanged(id);
+                await courtesy('letting go of push subscriptions', () => notify.forgetReach(id));
+
+                return { handle: gone };
             },
 
             async reports(me, query)

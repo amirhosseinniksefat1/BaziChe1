@@ -191,6 +191,73 @@ describe('gram welcome bonus', () =>
         expect(state.bonusNano).toBe('2000000000');
     });
 
+    it('serves the balance even when the bonus grant itself fails', async () =>
+    {
+        // Production, the day the bonus shipped: Postgres refused the
+        // grant insert and GET /api/gram 500ed, so the Wallet showed no
+        // balance at all. A promo failure must never hide the money.
+        const fake = fakeDb();
+        fake.seed();
+        fake.ledger.push({
+            accountKey: `user:${ ME }`, userId: ME, kind: 'deposit', status: 'posted',
+            delta: 390_000_000n, key: 'seed-deposit', reference: 'seed'
+        });
+        const notes: string[] = [];
+        const broken = {
+            query: async (sql: string, params: unknown[] = []) =>
+            {
+                if (sql.includes('union all'))
+                {
+                    throw Object.assign(new Error('inconsistent types deduced for parameter $4'), { code: '42P08' });
+                }
+                return (fake.db as unknown as { query: (s: string, p: unknown[]) => Promise<unknown> }).query(sql, params);
+            }
+        } as unknown as DataSource;
+        const gram = createGramService(broken, {
+            origin: 'https://example.com',
+            network: 'testnet',
+            houseWallet: '',
+            apiUrl: '',
+            welcomeBonusNano: 2_000_000_000n,
+            note: (event) => notes.push(event)
+        }, () => Promise.reject(new Error('not wallet-tg')));
+
+        const state = await gram.state(ME);
+        expect(state.balanceNano).toBe('390000000');
+        expect(state.bonusNano).toBe('0');
+        expect(notes).toContain('gram welcome bonus failed');
+    });
+
+    it('casts the grant parameters Postgres cannot type by itself', async () =>
+    {
+        // The uncast $4 is what Postgres refused (see above); a fake DB
+        // cannot reproduce that, so hold the statement's shape instead.
+        const fake = fakeDb();
+        fake.seed();
+        const seen: string[] = [];
+        const spying = {
+            query: async (sql: string, params: unknown[] = []) =>
+            {
+                seen.push(sql);
+                return (fake.db as unknown as { query: (s: string, p: unknown[]) => Promise<unknown> }).query(sql, params);
+            }
+        } as unknown as DataSource;
+        const gram = createGramService(spying, {
+            origin: 'https://example.com',
+            network: 'testnet',
+            houseWallet: '',
+            apiUrl: '',
+            welcomeBonusNano: 2_000_000_000n
+        }, () => Promise.reject(new Error('not wallet-tg')));
+
+        await gram.state(ME);
+        const grant = seen.find((sql) => sql.includes('union all')) ?? '';
+        expect(grant).toContain('$4::uuid');
+        expect(grant).toContain('null::uuid');
+        expect(grant).toContain('$5::bigint');
+        expect(grant).toContain('$8::bigint');
+    });
+
     it('grants nothing to a minor or a suspended account, and nothing while turned off', async () =>
     {
         const minor = fakeDb();

@@ -2101,7 +2101,7 @@ describe('the owner\'s view of the vault', () =>
         expect((await sent(app, `/people/mina/history?cursor=${ 'x'.repeat(81) }`)).status).toBe(422);
         expect((await sent(app, '/staff', { handle: 'mina', role: 'owner', reason: 'Runs it all now' })).status).toBe(422);
         expect((await sent(app, '/staff', { handle: 'mina', role: 'admin', reason: 'x'.repeat(501) })).status).toBe(422);
-        expect((await sent(app, '/log?kind=delete')).status).toBe(422);
+        expect((await sent(app, '/log?kind=erase')).status).toBe(422);
         expect(told).toEqual([]);
     });
 

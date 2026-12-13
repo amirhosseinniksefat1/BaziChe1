@@ -1115,6 +1115,13 @@ export const adminTakeInput = object({ reason: said() });
 
 export const adminMinorInput = object({ minor: boolean(), reason: said() });
 
+export const adminDeleteInput = object({ reason: said() });
+
+/** The account is gone; its handle is all that is left to answer with. */
+export const adminDeleted = object({ handle: string() });
+
+export type AdminDeleted = Infer<typeof adminDeleted>;
+
 export const adminHistoryQuery = object({ cursor: string({ max: 80 }).optional() });
 
 export const reclaimInput = object({ id: string({ max: 36 }) });

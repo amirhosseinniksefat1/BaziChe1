@@ -1,4 +1,4 @@
-import { createResource, Link, untrack, useHead, useParams } from 'azerothjs';
+import { createResource, Link, untrack, useHead, useNavigate, useParams } from 'azerothjs';
 
 import { may, outranks, type ClearPart } from '../../../../backend/src/domains/admin/roles.ts';
 import type { AdminPerson, AdminPersonInvites } from '../../../../backend/src/schemas.ts';
@@ -95,6 +95,7 @@ export default component PersonPage()
     const session = useSession();
     const catalogue = useCatalogue();
     const params = useParams();
+    const { navigate } = useNavigate();
     const address = useAddress();
 
     /** Read once: a page that is being left still sees the address it is going to. */
@@ -307,6 +308,8 @@ export default component PersonPage()
     derived mayAct = person !== null && me !== null && person.handle !== me.handle && outranks(me.staff ?? null, person.staff ?? null);
 
     derived mayShop = me !== null && may(me.staff ?? null, 'shop');
+
+    derived mayDelete = mayAct && me !== null && may(me.staff ?? null, 'deleteAccount');
 
     derived mayTake = mayAct && mayShop;
 
@@ -545,6 +548,24 @@ export default component PersonPage()
         return await attempt(sent, said, whyStaffRefused);
     };
 
+    const deleteNow = async (reason: string) =>
+    {
+        const about = handle;
+        const called = calledBy;
+        const done = await attempt(
+            client.admin.deleteAccount({ params: { handle: about }, input: { reason } }),
+            locale.t('admin.delete.done', { name: called }),
+            whyStaffRefused
+        );
+
+        if (done)
+        {
+            navigate('/admin/people');
+        }
+
+        return done;
+    };
+
     const olderHistory = async () =>
     {
         const from = firstCursor;
@@ -676,6 +697,7 @@ export default component PersonPage()
                                 described={ described }
                                 signedIn={ signedIn }
                                 giving={ mayShop }
+                                deleting={ mayDelete }
                                 owned={ owned }
                                 onSuspend={ suspendNow }
                                 onLift={ liftNow }
@@ -683,6 +705,7 @@ export default component PersonPage()
                                 onClear={ clearNow }
                                 onSignOut={ signOutNow }
                                 onGive={ giveNow }
+                                onDelete={ deleteNow }
                             />
                         </div>
                     </Show>

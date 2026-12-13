@@ -40,7 +40,8 @@ const MARKS: Record<ActionKind, { icon: IconName; tone: string }> = {
     season: { icon: 'trophy', tone: 'bg-accent/15 text-accent' },
     tournament: { icon: 'medal', tone: 'bg-accent/15 text-accent' },
     rate: { icon: 'coins', tone: 'bg-gold/15 text-gold' },
-    'gram-grant': { icon: 'gift', tone: 'bg-live/15 text-live' }
+    'gram-grant': { icon: 'gift', tone: 'bg-live/15 text-live' },
+    delete: { icon: 'trash', tone: 'bg-danger/15 text-danger' }
 };
 
 export default component LogEntry(props: { row: LogRow; report?: string })

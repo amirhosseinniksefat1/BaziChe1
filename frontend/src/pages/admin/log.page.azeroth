@@ -67,7 +67,8 @@ const KIND_WORDS: Record<ActionKind | 'all', MessageKey> = {
     season: 'admin.log.kind.season',
     tournament: 'admin.log.kind.tournament',
     rate: 'admin.log.kind.rate',
-    'gram-grant': 'admin.log.kind.gram-grant'
+    'gram-grant': 'admin.log.kind.gram-grant',
+    delete: 'admin.log.kind.delete'
 };
 
 const queryOf = (asked: Asked) => ({

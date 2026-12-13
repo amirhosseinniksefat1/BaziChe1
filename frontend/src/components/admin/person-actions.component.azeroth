@@ -8,7 +8,7 @@ import GiveLookSheet, { type GiveAsk } from './give-look-sheet.component.azeroth
 import ReasonSheet from './reason-sheet.component.azeroth';
 import SuspendSheet, { type SuspendAsk } from './suspend-sheet.component.azeroth';
 
-type Act = 'suspend' | 'lift' | 'minor' | 'adult' | ClearPart | 'sign-out' | 'give';
+type Act = 'suspend' | 'lift' | 'minor' | 'adult' | ClearPart | 'sign-out' | 'give' | 'delete';
 
 const PRESS: Readonly<Record<ClearPart, MessageKey>> = {
     picture: 'admin.content.picture',
@@ -37,7 +37,8 @@ const ICONS: Readonly<Record<Act, IconName>> = {
     name: 'edit',
     bio: 'trash',
     'sign-out': 'sign-out',
-    give: 'gift'
+    give: 'gift',
+    delete: 'trash'
 };
 
 const isAsk = (value: unknown): value is SuspendAsk => typeof value === 'object' && value !== null && 'reason' in value && 'category' in value;
@@ -54,6 +55,7 @@ export default component PersonActions(props: {
     described: boolean;
     signedIn: boolean;
     giving: boolean;
+    deleting: boolean;
     owned: string[];
     onSuspend: (ask: SuspendAsk) => Promise<boolean>;
     onLift: (reason: string) => Promise<boolean>;
@@ -61,6 +63,7 @@ export default component PersonActions(props: {
     onClear: (part: ClearPart, reason: string) => Promise<boolean>;
     onSignOut: (reason: string) => Promise<boolean>;
     onGive: (ask: GiveAsk) => Promise<boolean>;
+    onDelete: (reason: string) => Promise<boolean>;
 })
 {
     const locale = useLocale();
@@ -80,7 +83,8 @@ export default component PersonActions(props: {
         ...(props.named ? [row('name', PRESS.name, true)] : []),
         ...(props.described ? [row('bio', PRESS.bio, true)] : []),
         ...(props.signedIn ? [row('sign-out', 'admin.signOut.title', true)] : []),
-        ...(props.giving ? [row('give', 'admin.look.give', false)] : [])
+        ...(props.giving ? [row('give', 'admin.look.give', false)] : []),
+        ...(props.deleting ? [row('delete', 'admin.delete.title', true)] : [])
     ];
 
     const words = (act: Exclude<Act, 'suspend' | 'give'>) =>
@@ -102,6 +106,17 @@ export default component PersonActions(props: {
                 confirm: locale.t(to ? 'admin.age.markMinor' : 'admin.age.markAdult'),
                 destructive: to,
                 label: locale.t('admin.age.title')
+            };
+        }
+
+        if (act === 'delete')
+        {
+            return {
+                title: locale.t('admin.delete.ask', { name }),
+                lead: locale.t('admin.delete.lead'),
+                confirm: locale.t('admin.delete.confirm'),
+                destructive: true,
+                label: locale.t('admin.delete.title')
             };
         }
 
@@ -129,6 +144,11 @@ export default component PersonActions(props: {
         if (act === 'minor' || act === 'adult')
         {
             return props.onMark(act === 'minor', reason);
+        }
+
+        if (act === 'delete')
+        {
+            return props.onDelete(reason);
         }
 
         return act === 'sign-out' ? props.onSignOut(reason) : props.onClear(act, reason);

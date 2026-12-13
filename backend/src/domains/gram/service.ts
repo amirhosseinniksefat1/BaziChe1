@@ -201,14 +201,21 @@ export function createGramService(
             return;
         }
         const key = `welcome-bonus:${ config.network }:${ userId }`;
+        // The casts are load-bearing, not decoration: uncast, Postgres
+        // cannot deduce one type for $4 - a uuid in the first branch's
+        // user_id column, text by the union with the house branch's null -
+        // and refuses the whole statement ("inconsistent types deduced
+        // for parameter $4"), which took GET /api/gram down in production
+        // the day the bonus shipped. The fake-DB tests cannot see this;
+        // only a real Postgres can.
         const inserted = await db.query(
             `insert into gram_ledger
                 (pair_id, network, account_key, user_id, kind, status, delta_nano, idempotency_key, reference, posted_at)
-             select $1, $2, $3, $4, 'bonus', 'posted', $5, $6, 'welcome-bonus', now()
-              where exists (select 1 from users u where u.id = $4 and not u.is_minor and not u.is_suspended)
+             select $1::uuid, $2, $3, $4::uuid, 'bonus', 'posted', $5::bigint, $6, 'welcome-bonus', now()
+              where exists (select 1 from users u where u.id = $4::uuid and not u.is_minor and not u.is_suspended)
              union all
-             select $1, $2, $7, null, 'bonus', 'posted', $8, $9, 'welcome-bonus', now()
-              where exists (select 1 from users u where u.id = $4 and not u.is_minor and not u.is_suspended)
+             select $1::uuid, $2, $7, null::uuid, 'bonus', 'posted', $8::bigint, $9, 'welcome-bonus', now()
+              where exists (select 1 from users u where u.id = $4::uuid and not u.is_minor and not u.is_suspended)
              on conflict (idempotency_key) do nothing
              returning id`,
             [
@@ -229,7 +236,23 @@ export function createGramService(
         /** The linked wallet and the posted balances, for the wallet page. Grants the welcome bonus on first read. */
         async state(userId: string): Promise<GramStateView>
         {
-            await grantWelcomeBonus(userId);
+            // A bonus failure must never take the money display down with
+            // it: the grant is a promo, the balance is the player's money.
+            // Log it and serve the state without the bonus; the grant is
+            // attempted again on the next read, and lands then if whatever
+            // refused it has gone.
+            try
+            {
+                await grantWelcomeBonus(userId);
+            }
+            catch (error)
+            {
+                config.note?.('gram welcome bonus failed', {
+                    network: config.network,
+                    reason: (error as { code?: string }).code
+                        ?? (error instanceof Error ? error.message.slice(0, 200) : 'unknown')
+                }, 'warn');
+            }
             const wallets = await db.query(
                 `select user_id, address, wallet_version from gram_wallets
                  where user_id = $1 and network = $2

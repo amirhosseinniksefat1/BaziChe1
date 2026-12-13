@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
+
 import type { DataSource, EntityManager } from 'typeorm';
 
 import { Avatar, Device, PaidAccount, Report, Session, Suspension, User, Wallet } from '../../entities/index.ts';
 import { cursorOf, keyOf, keysetAfter, olderThan, type Keyed } from '../../lib/keyset.ts';
+import { rowsOf } from '../../lib/rows.ts';
 import type { AdminPeople } from '../../schemas.ts';
 import { avatarHashOf } from '../identity/avatar.ts';
 import { folded, likeLiteral, SEARCH_FROM, searchNeedle } from '../social/names.ts';
@@ -102,7 +105,7 @@ const face = (row: PersonRow) =>
     };
 };
 
-export function createPeopleService(db: DataSource, owners: () => readonly string[], shown: () => readonly string[], origin: string)
+export function createPeopleService(db: DataSource, owners: () => readonly string[], shown: () => readonly string[], origin: string, adminTelegramId = '')
 {
     const people = (manager: EntityManager) => manager.getRepository(User).createQueryBuilder('u')
         .select('u.id', 'id')
@@ -469,6 +472,163 @@ export function createPeopleService(db: DataSource, owners: () => readonly strin
                 }
 
                 return { id: target.id, changed };
+            });
+        },
+
+        /**
+         * Deletes the account for good: the user row goes, and the schema's
+         * own foreign keys decide what follows it - sessions, wallets,
+         * friends, chats and the rest cascade, game history and the staff
+         * log keep their rows with the person set to null (the log keeps
+         * the handle in words, which is the audit trail). Hard delete is
+         * clean here because the entities were built for it; the one
+         * exception is `escrow_seats`, whose user key has no on-delete
+         * rule, so settled seats are removed by hand and a live escrow
+         * refuses the deletion outright.
+         *
+         * Money refuses first, in words the panel can say: a real Gram
+         * balance (either network), a withdrawal or deposit still
+         * pending, a Gram bet still open, or a live NURA escrow. Virtual
+         * bonus does not refuse - it is extinguished back to
+         * `house:bonus` so the books still balance and the owner's
+         * bonus-outstanding figure stops counting a ghost. The ledger
+         * rows themselves stay, account key and all, with the user set
+         * to null: they are the house's books, not the player's profile.
+         *
+         * Rank, self and the wallet-owner are `reachable`'s refusals; the
+         * Telegram owner is refused here, because that account reads as
+         * a plain player to `reachable` and a co-owner must not be able
+         * to delete the owner. The caller gates on the `deleteAccount`
+         * ability (admin and up), so a moderator never reaches this.
+         */
+        async remove(actor: Actor, handle: string, reason: string)
+        {
+            return await db.transaction(async (tx) =>
+            {
+                await locked(tx, handle);
+                const target = await reachable(tx, actor, handle);
+
+                const held = rowsOf<{
+                    real_balance: string;
+                    pending: boolean;
+                    open_bet: boolean;
+                    live_escrow: boolean;
+                    telegram_owner: boolean;
+                }>(await tx.query(
+                    `select
+                        coalesce((select sum(delta_nano) from gram_ledger
+                                   where account_key = 'user:' || $1::text and status = 'posted'), 0)::text as real_balance,
+                        (exists (select 1 from gram_withdrawals w
+                                  where w.user_id = $1::uuid and w.state = 'pending')
+                         or exists (select 1 from gram_ledger
+                                     where account_key = 'user:' || $1::text and status = 'pending')) as pending,
+                        exists (select 1 from gram_ledger l
+                                 where l.account_key in ('user:' || $1::text, 'bonus:' || $1::text)
+                                   and l.kind = 'bet' and l.status = 'posted' and l.delta_nano < 0
+                                   and l.reference in (select id::text from gram_bets where state = 'open')) as open_bet,
+                        exists (select 1 from escrow_seats s
+                                 join escrows e on e.id = s.escrow_id
+                                 where s.user_id = $1::uuid
+                                   and e.state in ('locking', 'open', 'settling', 'refunding')) as live_escrow,
+                        exists (select 1 from telegram_accounts t
+                                 where t.user_id = $1::uuid and t.telegram_id = $2::bigint) as telegram_owner`,
+                    [target.id, adminTelegramId === '' ? null : adminTelegramId]
+                ))[0];
+
+                if (held?.telegram_owner === true)
+                {
+                    throw staffRefusal('staff-owner', 'That is the owner account, and it is never deleted from this page.');
+                }
+
+                if (held === undefined || BigInt(held.real_balance) !== 0n)
+                {
+                    throw staffRefusal('staff-delete-balance',
+                        'That account still holds real Gram. It can only be deleted once its balance is zero - withdrawn or played out.');
+                }
+
+                if (held.pending)
+                {
+                    throw staffRefusal('staff-delete-pending',
+                        'That account has a Gram deposit or withdrawal still pending. Wait for it to settle, then delete.');
+                }
+
+                if (held.open_bet)
+                {
+                    throw staffRefusal('staff-delete-bet',
+                        'That account has Gram staked in a game still being played. Delete it after the game settles.');
+                }
+
+                if (held.live_escrow)
+                {
+                    throw staffRefusal('staff-delete-escrow',
+                        'That account is seated in a paid game that has not settled. Delete it after that game ends.');
+                }
+
+                const sessions = rowsOf<{ id: string }>(await tx.query(
+                    `select id from sessions where user_id = $1::uuid and revoked_at is null`,
+                    [target.id]
+                )).map((row) => row.id);
+
+                // Extinguish any virtual bonus, per network, so the ledger
+                // still sums to zero and no ghost bonus stays outstanding.
+                const bonuses = rowsOf<{ network: string; bonus: string }>(await tx.query(
+                    `select network, coalesce(sum(delta_nano), 0)::text as bonus
+                       from gram_ledger
+                      where account_key = 'bonus:' || $1::text and status = 'posted'
+                      group by network`,
+                    [target.id]
+                ));
+
+                for (const row of bonuses)
+                {
+                    const bonus = BigInt(row.bonus);
+
+                    if (bonus === 0n)
+                    {
+                        continue;
+                    }
+
+                    const key = `account-deleted:${ target.id }:${ row.network }`;
+                    await tx.query(
+                        `insert into gram_ledger
+                            (pair_id, network, account_key, user_id, kind, status, delta_nano, idempotency_key, reference, posted_at)
+                         values
+                            ($1::uuid, $2, $3, $4::uuid, 'bonus', 'posted', $5::bigint, $6, 'account-deleted', now()),
+                            ($1::uuid, $2, 'house:bonus', null, 'bonus', 'posted', $7::bigint, $8, 'account-deleted', now())
+                         on conflict (idempotency_key) do nothing`,
+                        [
+                            randomUUID(), row.network, `bonus:${ target.id }`, target.id,
+                            (-bonus).toString(), key, bonus.toString(), `${ key }:house`
+                        ]
+                    );
+                }
+
+                // Settled escrow seats: the one user key with no on-delete rule.
+                await tx.query(
+                    `delete from escrow_seats
+                      where user_id = $1::uuid
+                        and escrow_id in (select id from escrows
+                                           where state not in ('locking', 'open', 'settling', 'refunding'))`,
+                    [target.id]
+                );
+
+                // The audit row first: deleting the user sets its person to
+                // null and leaves the handle in words, which is the point.
+                await record(tx, actor, {
+                    kind: 'delete',
+                    person: { id: target.id, handle: target.handle },
+                    reason,
+                    details: { handle: target.handle }
+                });
+
+                const gone = await tx.getRepository(User).delete({ id: target.id });
+
+                if (gone.affected !== 1)
+                {
+                    throw staffRefusal('staff-nobody', 'No one by that name.');
+                }
+
+                return { id: target.id, handle: target.handle, sessions };
             });
         },
 

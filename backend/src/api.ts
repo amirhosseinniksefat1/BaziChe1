@@ -128,6 +128,8 @@ import {
     adminCloseInput,
     adminSignOutInput,
     adminMinorInput,
+    adminDeleteInput,
+    adminDeleted,
     adminSuspendInput,
     adminVault,
     adminFeeInput,
@@ -757,6 +759,9 @@ export function buildApi(ports: Ports)
 
             minor: routes.post('/people/:handle/minor', { input: adminMinorInput, output: adminPerson },
                 async (context) => onlyAdmin(await ports.admin.minor(context.principal.userId, context.params.handle, context.input))),
+
+            deleteAccount: routes.post('/people/:handle/delete', { input: adminDeleteInput, output: adminDeleted },
+                async (context) => onlyAdmin(await ports.admin.deleteAccount(context.principal.userId, context.params.handle, context.input))),
 
             giveLook: routes.post('/people/:handle/looks', { input: adminGiveInput, output: adminPerson },
                 async (context) => onlyAdmin(await ports.admin.giveLook(context.principal.userId, context.params.handle, context.input))),

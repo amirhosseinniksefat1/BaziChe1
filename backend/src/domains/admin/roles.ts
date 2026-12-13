@@ -27,7 +27,7 @@ export const GRANTED_ROLES = ['moderator', 'admin', 'co-owner'] as const;
 
 export type GrantedRole = (typeof GRANTED_ROLES)[number];
 
-export const ACTION_KINDS = ['grant', 'change', 'revoke', 'note', 'suspend', 'lift', 'expire', 'clear', 'sign-out', 'report', 'game', 'void', 'close', 'minor', 'notice', 'check', 'shop-item', 'shop-feature', 'shop-grant', 'shop-revoke', 'shop-refund', 'invite-campaign', 'invite-reward', 'minter-grant', 'minter-revoke', 'reward-config', 'reward-freeze', 'season', 'tournament', 'rate', 'gram-grant'] as const;
+export const ACTION_KINDS = ['grant', 'change', 'revoke', 'note', 'suspend', 'lift', 'expire', 'clear', 'sign-out', 'report', 'game', 'void', 'close', 'minor', 'notice', 'check', 'shop-item', 'shop-feature', 'shop-grant', 'shop-revoke', 'shop-refund', 'invite-campaign', 'invite-reward', 'minter-grant', 'minter-revoke', 'reward-config', 'reward-freeze', 'season', 'tournament', 'rate', 'gram-grant', 'delete'] as const;
 
 export type ActionKind = (typeof ACTION_KINDS)[number];
 
@@ -150,7 +150,8 @@ export const ABILITIES = {
     staff: 'admin',
     log: 'admin',
     health: 'admin',
-    wallet: 'owner'
+    wallet: 'owner',
+    deleteAccount: 'admin'
 } as const satisfies Record<string, StaffRole>;
 
 export const LIVE_PAGE = 50;
