@@ -67,6 +67,22 @@ const fakeDb = () =>
     let seq = 0;
     let now = 1_700_000_000_000;
 
+    // Mirrors the SQL: the reserved real net recorded at open, else the
+    // real share of the maximum payout minus the real stake.
+    const exposureOf = (round: RoundRow): bigint =>
+    {
+        const reserved = (round.detail as { reservedNetNano?: string }).reservedNetNano;
+        if (reserved !== undefined)
+        {
+            return BigInt(reserved);
+        }
+        const bet = BigInt(round.bet_nano);
+        return bet === 0n ? 0n
+            : BigInt(round.max_payout_nano)
+                - (BigInt(round.max_payout_nano) * BigInt(round.bonus_bet_nano)) / bet
+                - BigInt(round.real_bet_nano);
+    };
+
     const balance = (accountKey: string) => ledger
         .filter((row) => row.accountKey === accountKey && row.status === 'posted')
         .reduce((total, row) => total + row.delta, 0n);
@@ -218,9 +234,7 @@ const fakeDb = () =>
                 wagered: rounds.reduce((sum, round) => sum + BigInt(round.bet_nano), 0n).toString(),
                 payout: rounds.reduce((sum, round) => sum + BigInt(round.payout_nano), 0n).toString(),
                 open_rounds: String(open.length),
-                open_exposure: open
-                    .reduce((sum, round) => sum + BigInt(round.max_payout_nano) - BigInt(round.bet_nano), 0n)
-                    .toString()
+                open_exposure: open.reduce((sum, round) => sum + exposureOf(round), 0n).toString()
             }];
         }
         if (sql.includes('as open_exposure'))
@@ -237,7 +251,7 @@ const fakeDb = () =>
                 pending_withdrawals: '0',
                 open_exposure: rounds
                     .filter((round) => round.status === 'playing' || round.status === 'running')
-                    .reduce((total, round) => total + BigInt(round.max_payout_nano) - BigInt(round.bet_nano), 0n)
+                    .reduce((total, round) => total + exposureOf(round), 0n)
                     .toString(),
                 casino_profit: balance('house:casino').toString(),
                 rake: balance('house:rake').toString()
@@ -654,6 +668,30 @@ describe('casino slots money', () =>
             .toBe('casino-house-limit');
     });
 
+    it('pure-bonus fixed games need no cover; blackjack extras that turn real do', async () =>
+    {
+        // A readable, empty house: cover is zero, yet virtual money
+        // cannot touch the wallet, so bonus play runs.
+        const broke = setup({ readHouseBalance: async () => 0n });
+        const me = player(broke.fake, user(1), 0n, 2n * GRAM);
+        const spin = await broke.casino.slots(me, { betNano: '100000000', requestId: requestId() });
+        expect(spin.roundId).toBeTruthy();
+        const roulette = await broke.casino.roulette(me, {
+            bets: [{ type: 'straight', number: 7, amountNano: '500000000' }], requestId: requestId()
+        });
+        expect(roulette.roundId).toBeTruthy();
+        const dealt = await broke.casino.blackjack(me, { betNano: '100000000', requestId: requestId() });
+        expect(dealt.roundId).toBeTruthy();
+
+        // Bonus exactly covers the opening stake: a split with both
+        // hands doubled would stake 0.3 real and could newly owe 0.3,
+        // so thin cover refuses the hand up front.
+        const thin = setup({ fallbackCoverNano: 9_000_000n });
+        const exposed = player(thin.fake, user(1), 5n * GRAM, 100_000_000n);
+        expect(await codeOf(thin.casino.blackjack(exposed, { betNano: '100000000', requestId: requestId() })))
+            .toBe('casino-house-limit');
+    });
+
     it('bonus stakes count toward wagering, exactly like table stakes', async () =>
     {
         const { fake, casino } = setup();
@@ -980,6 +1018,59 @@ describe('casino crash', () =>
         capped.fake.now += Math.floor(Math.log(10) / 0.00012);
         const crashed = await capped.casino.crashState(me, started.roundId);
         expect(crashed).toMatchObject({ status: 'crashed', crashPointBps: 30_000 });
+    });
+
+    it('a pure-bonus crash follows the natural distribution, however thin the cover', async () =>
+    {
+        // The production bug: 0.009 GRAM of cover truncated every crash
+        // to 1.09x, bonus bets included, and looked rigged.
+        const { fake, casino } = setup({ fallbackCoverNano: 9_000_000n });
+        const me = player(fake, user(1), 390_000_000n, 1_600_000_000n);
+        const clientSeed = crashSeedFor((point) => point > 100_000);
+        await casino.setClientSeed(me, { clientSeed });
+        const natural = crashPointBpsOf(fairStreamOf(SERVER_SEED, clientSeed, 0, 'crash').uniform52());
+        const started = await casino.crash(me, { betNano: '100000000', requestId: requestId() });
+        expect(fake.rounds[0].max_payout_nano).toBe((20n * GRAM).toString());
+        expect(fake.rounds[0].detail.reservedNetNano).toBe('0');
+        fake.now += Math.floor(Math.log(1_000) / 0.00012);
+        const crashed = await casino.crashState(me, started.roundId);
+        expect(crashed.crashPointBps).toBe(natural);
+        expect(crashed.crashPointBps).toBeGreaterThan(100_000);
+    });
+
+    it('a mixed crash truncates in proportion to its real part; a real one still fits the cover', async () =>
+    {
+        const mixed = setup({ fallbackCoverNano: 9_000_000n });
+        const mixedPlayer = player(mixed.fake, user(1), 5n * GRAM, 50_000_000n);
+        await mixed.casino.setClientSeed(mixedPlayer, { clientSeed: crashSeedFor((point) => point > 100_000) });
+        await mixed.casino.crash(mixedPlayer, { betNano: '100000000', requestId: requestId() });
+        // Half the payout is virtual: 0.009 of cover stretches to a
+        // 0.118 maximum (1.18x), not the wholly-real 0.109 (1.09x).
+        expect(BigInt(mixed.fake.rounds[0].max_payout_nano)).toBeGreaterThan(109_000_000n);
+        expect(BigInt(mixed.fake.rounds[0].max_payout_nano)).toBeLessThanOrEqual(118_000_001n);
+        expect(BigInt(String(mixed.fake.rounds[0].detail.reservedNetNano))).toBeLessThanOrEqual(9_000_000n);
+
+        const real = setup({ fallbackCoverNano: 9_000_000n });
+        const realPlayer = player(real.fake);
+        await real.casino.setClientSeed(realPlayer, { clientSeed: crashSeedFor((point) => point > 100_000) });
+        const started = await real.casino.crash(realPlayer, { betNano: '100000000', requestId: requestId() });
+        expect(real.fake.rounds[0].max_payout_nano).toBe('109000000');
+        real.fake.now += 60_000;
+        const crashed = await real.casino.crashState(realPlayer, started.roundId);
+        expect(crashed.crashPointBps).toBe(10_900);
+    });
+
+    it('an open pure-bonus crash reserves no cover against other players', async () =>
+    {
+        const { fake, casino } = setup({ fallbackCoverNano: 500_000_000n });
+        const first = player(fake, user(1), 0n, 2n * GRAM);
+        await casino.setClientSeed(first, { clientSeed: crashSeedFor((point) => point > 100_000) });
+        await casino.crash(first, { betNano: '100000000', requestId: requestId() });
+        const report = await casino.adminReport();
+        expect(report.casinoOpenExposureNano).toBe('0');
+        const second = player(fake, user(2));
+        const spin = await casino.slots(second, { betNano: '10000000', requestId: requestId() });
+        expect(spin.roundId).toBeTruthy();
     });
 
     it('an abandoned crash round stops reserving cover once its point passes', async () =>

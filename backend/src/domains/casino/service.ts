@@ -50,9 +50,15 @@ import { CASINO_REFUSALS, type CasinoRefusal } from './refusals.ts';
  * serialises a player's money, always taken in that order.
  *
  * HOUSE COVER. A bet is refused (`casino-house-limit`) when its maximum
- * possible payout exceeds the payout cap, or when its maximum NET payout
- * (max payout minus stake: the most the house wallet can newly owe,
- * reached when the stake and payout are wholly real) exceeds the cover.
+ * possible payout exceeds the payout cap, or when its maximum REAL net
+ * payout exceeds the cover. Only the real-funded share of a payout is a
+ * claim on the house wallet: the bonus-funded share is virtual, paid
+ * from `house:bonus`, and needs no cover at all - a pure-bonus bet is
+ * never refused or truncated for cover (the payout cap still bounds the
+ * total), and a mixed bet draws cover only in proportion to its real
+ * part. The real net is the real share of the maximum payout (the
+ * payout split of `payOut`, floored on the bonus side) minus the real
+ * stake already in hand.
  * Cover is the owner's surplus as the rake report computes it - house
  * wallet on chain minus player balances, real stakes in open pots,
  * pending withdrawals and pending deposits - minus the reserved net
@@ -65,10 +71,15 @@ import { CASINO_REFUSALS, type CasinoRefusal } from './refusals.ts';
  * outage, not proof of funds, and the reason a first-ever bet can be
  * taken before the ledger holds any profit. A readable but negative
  * surplus is NOT papered over by the fallback: an underfunded house
- * takes no casino bets. Crash is the one game whose maximum is not
+ * takes no real casino bets (pure-bonus play, which cannot touch the
+ * wallet, still runs). Crash is the one game whose maximum is not
  * fixed by its rules, so instead of refusing, its crash point is
- * truncated to the smaller of the payout cap and the cover, and the
- * truncated maximum is what the round reserves.
+ * truncated so the real net payout fits the cover - never below the
+ * natural distribution for a pure-bonus bet, whose only bound is the
+ * payout cap. Each open round records the real net exposure it
+ * reserved (`reservedNetNano` in its detail; blackjack reserves the
+ * worst split-and-double composition up front), and cover and the
+ * admin report subtract exactly that, never the virtual share.
  *
  * ELIGIBILITY AND AVAILABILITY mirror Gram betting: a linked TON
  * wallet, an adult account, no suspension, re-checked under lock at
@@ -321,6 +332,7 @@ interface BlackjackDetail
     activeHand: number;
     splitDone: boolean;
     initialBetNano: string;
+    reservedNetNano?: string;
     actions: { requestId: string; action: string }[];
     lastActionAtMs: number;
 }
@@ -332,6 +344,7 @@ interface CrashDetail
     autoCashoutBps: number | null;
     cashedMultiplierBps?: number;
     initialBetNano: string;
+    reservedNetNano?: string;
 }
 
 const standingSql = `
@@ -490,7 +503,11 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                 coalesce(sum(delta_nano) filter (where account_key like 'user:%' and status = 'pending'), 0)::text as pending_deposits,
                 coalesce((select sum(amount_nano) from gram_withdrawals
                            where network = $1 and state = 'pending'), 0)::text as pending_withdrawals,
-                coalesce((select sum(max_payout_nano - bet_nano) from casino_rounds
+                coalesce((select sum(coalesce((detail->>'reservedNetNano')::bigint,
+                        case when bet_nano > 0
+                             then max_payout_nano - (max_payout_nano * bonus_bet_nano / bet_nano) - real_bet_nano
+                             else 0 end))
+                           from casino_rounds
                            where network = $1 and status in ('playing', 'running')), 0)::text as open_exposure,
                 coalesce(sum(delta_nano) filter (where account_key = $2 and status = 'posted'), 0)::text as casino_profit,
                 coalesce(sum(delta_nano) filter (where account_key = $3 and status = 'posted'), 0)::text as rake
@@ -722,10 +739,47 @@ export function createCasino(db: DataSource, config: CasinoConfig)
         return requestId;
     };
 
-    /** Refuses when a fixed-maximum game could pay past the cap or the cover. */
-    const checkMaxPayout = (bet: bigint, maxPayout: bigint, cover: bigint) =>
+    /**
+     * The most real Gram a payout can newly owe the house wallet: the
+     * real share of `payout` under the stake's bonus:real split (the
+     * same flooring `payOut` applies), minus the real stake in hand.
+     * Zero for a pure-bonus stake, however large the payout.
+     */
+    const realNetOf = (bet: bigint, bonusPart: bigint, realPart: bigint, payout: bigint): bigint =>
+        bet === 0n ? 0n : payout - (payout * bonusPart) / bet - realPart;
+
+    /**
+     * Blackjack's worst real net over every way the hand can grow: no
+     * extra stake (blackjack pays 2.5x), one extra (double or split,
+     * 4x), split and one double (6x), split and both doubled (8x).
+     * Extra stakes debit bonus-first from whatever bonus remains, so a
+     * hand opened pure-bonus can still grow real exposure once the
+     * bonus runs out - reserved here, up front.
+     */
+    const blackjackReservedNet = (standing: StandingRow, bet: bigint, bonusPart: bigint, realPart: bigint): bigint =>
     {
-        if (maxPayout > maxPayoutNano || maxPayout - bet > cover)
+        const bonusLeft = BigInt(standing.bonus) - bonusPart;
+        let worst = 0n;
+        for (const [extra, maxPayout] of [
+            [0n, (bet * 5n) / 2n], [bet, bet * 4n], [bet * 2n, bet * 6n], [bet * 3n, bet * 8n]
+        ] as const)
+        {
+            const extraBonus = bonusLeft <= 0n ? 0n : bonusLeft < extra ? bonusLeft : extra;
+            const net = realNetOf(
+                bet + extra, bonusPart + extraBonus, realPart + (extra - extraBonus), maxPayout
+            );
+            if (net > worst)
+            {
+                worst = net;
+            }
+        }
+        return worst;
+    };
+
+    /** Refuses when a fixed-maximum game could pay past the cap or the real cover. */
+    const checkMaxPayout = (maxPayout: bigint, reservedNet: bigint, cover: bigint) =>
+    {
+        if (maxPayout > maxPayoutNano || reservedNet > cover)
         {
             throw houseLimit();
         }
@@ -1164,7 +1218,8 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                     return await slotsView(tx, opened.existing);
                 }
                 const maxPayout = bet * BigInt(SLOT_MAX_MULTIPLIER);
-                checkMaxPayout(bet, maxPayout, opened.cover);
+                const { bonusPart, realPart } = compositionOf(opened.standing, bet);
+                checkMaxPayout(maxPayout, realNetOf(bet, bonusPart, realPart, maxPayout), opened.cover);
                 const seed = await consumeSeed(tx, userId);
                 const stream = fairStreamOf(seed.serverSeed, seed.clientSeed, seed.nonce, 'slots');
                 const reels: [number, number, number] = [
@@ -1172,7 +1227,6 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                 ];
                 const multiplier = slotMultiplierOf(reels);
                 const payout = bet * BigInt(multiplier);
-                const { bonusPart, realPart } = compositionOf(opened.standing, bet);
                 const round: RoundRow = {
                     id: randomUUID(), user_id: userId, network: config.network, game: 'slots',
                     status: 'settled', request_id: requestId, bet_nano: bet.toString(),
@@ -1180,7 +1234,10 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                     payout_nano: payout.toString(), max_payout_nano: maxPayout.toString(),
                     server_seed: seed.serverSeed, server_seed_hash: serverSeedHashOf(seed.serverSeed),
                     client_seed: seed.clientSeed, nonce: seed.nonce,
-                    detail: { reels, multiplierBps: multiplier * 10_000, initialBetNano: bet.toString() },
+                    detail: {
+                        reels, multiplierBps: multiplier * 10_000, initialBetNano: bet.toString(),
+                        reservedNetNano: realNetOf(bet, bonusPart, realPart, maxPayout).toString()
+                    },
                     created_at: new Date(clock())
                 };
                 await insertRound(tx, round);
@@ -1239,12 +1296,12 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                     return await rouletteView(tx, opened.existing);
                 }
                 const maxPayout = rouletteMaxPayoutOf(bets);
-                checkMaxPayout(totalBet, maxPayout, opened.cover);
+                const { bonusPart, realPart } = compositionOf(opened.standing, totalBet);
+                checkMaxPayout(maxPayout, realNetOf(totalBet, bonusPart, realPart, maxPayout), opened.cover);
                 const seed = await consumeSeed(tx, userId);
                 const stream = fairStreamOf(seed.serverSeed, seed.clientSeed, seed.nonce, 'roulette');
                 const pocket = stream.intBelow(37);
                 const payout = roulettePayoutOf(bets, pocket);
-                const { bonusPart, realPart } = compositionOf(opened.standing, totalBet);
                 const round: RoundRow = {
                     id: randomUUID(), user_id: userId, network: config.network, game: 'roulette',
                     status: 'settled', request_id: requestId, bet_nano: totalBet.toString(),
@@ -1260,7 +1317,8 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                             ...(bet.number === undefined ? {} : { number: bet.number }),
                             amountNano: bet.amountNano.toString()
                         })),
-                        initialBetNano: totalBet.toString()
+                        initialBetNano: totalBet.toString(),
+                        reservedNetNano: realNetOf(totalBet, bonusPart, realPart, maxPayout).toString()
                     },
                     created_at: new Date(clock())
                 };
@@ -1290,11 +1348,12 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                 // eight times the opening stake returned. Reserved up front,
                 // so a double or split later needs no fresh cover check.
                 const maxPayout = bet * 8n;
-                checkMaxPayout(bet, maxPayout, opened.cover);
+                const { bonusPart, realPart } = compositionOf(opened.standing, bet);
+                const reservedNet = blackjackReservedNet(opened.standing, bet, bonusPart, realPart);
+                checkMaxPayout(maxPayout, reservedNet, opened.cover);
                 const seed = await consumeSeed(tx, userId);
                 const stream = fairStreamOf(seed.serverSeed, seed.clientSeed, seed.nonce, 'blackjack');
                 const shoe = shuffledShoe(stream);
-                const { bonusPart, realPart } = compositionOf(opened.standing, bet);
                 const detail: BlackjackDetail = {
                     shoe,
                     nextCard: 4,
@@ -1309,6 +1368,7 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                     activeHand: 0,
                     splitDone: false,
                     initialBetNano: bet.toString(),
+                    reservedNetNano: reservedNet.toString(),
                     actions: [],
                     lastActionAtMs: clock()
                 };
@@ -1554,25 +1614,44 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                         ...await balancesOf(tx, userId)
                     };
                 }
-                if (opened.cover <= 0n)
+                const { bonusPart, realPart } = compositionOf(opened.standing, bet);
+                if (realPart > 0n && opened.cover <= 0n)
                 {
                     throw houseLimit();
                 }
-                // The crash point is truncated so the most this round can
-                // pay is the smaller of the payout cap and the cover.
-                const maxPayout = maxPayoutNano < bet + opened.cover
-                    ? maxPayoutNano
-                    : bet + opened.cover;
+                // The crash point is truncated so the most REAL Gram this
+                // round can newly owe fits the cover. A pure-bonus bet
+                // owes the wallet nothing, so its point follows the
+                // natural distribution up to the payout cap alone; a
+                // mixed bet truncates in proportion to its real part.
+                let maxPayout = maxPayoutNano;
+                if (realPart > 0n)
+                {
+                    maxPayout = ((opened.cover + realPart) * bet) / realPart;
+                    while (realNetOf(bet, bonusPart, realPart, maxPayout + 1n) <= opened.cover)
+                    {
+                        maxPayout += 1n;
+                    }
+                    while (realNetOf(bet, bonusPart, realPart, maxPayout) > opened.cover)
+                    {
+                        maxPayout -= 1n;
+                    }
+                    if (maxPayout > maxPayoutNano)
+                    {
+                        maxPayout = maxPayoutNano;
+                    }
+                }
+                const reservedNet = realNetOf(bet, bonusPart, realPart, maxPayout);
                 const maxCrashBps = Number((maxPayout * 10_000n) / bet);
                 const seed = await consumeSeed(tx, userId);
                 const stream = fairStreamOf(seed.serverSeed, seed.clientSeed, seed.nonce, 'crash');
                 const crashPointBps = Math.min(crashPointBpsOf(stream.uniform52()), maxCrashBps);
-                const { bonusPart, realPart } = compositionOf(opened.standing, bet);
                 const detail: CrashDetail = {
                     startedAtMs: clock(),
                     crashPointBps,
                     autoCashoutBps,
-                    initialBetNano: bet.toString()
+                    initialBetNano: bet.toString(),
+                    reservedNetNano: reservedNet.toString()
                 };
                 const round: RoundRow = {
                     id: randomUUID(), user_id: userId, network: config.network, game: 'crash',
@@ -1676,7 +1755,10 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                     coalesce(sum(bet_nano), 0)::text as wagered,
                     coalesce(sum(payout_nano), 0)::text as payout,
                     count(*) filter (where status in ('playing', 'running'))::text as open_rounds,
-                    coalesce(sum(max_payout_nano - bet_nano)
+                    coalesce(sum(coalesce((detail->>'reservedNetNano')::bigint,
+                            case when bet_nano > 0
+                                 then max_payout_nano - (max_payout_nano * bonus_bet_nano / bet_nano) - real_bet_nano
+                                 else 0 end))
                         filter (where status in ('playing', 'running')), 0)::text as open_exposure
                    from casino_rounds
                   where network = $1`,

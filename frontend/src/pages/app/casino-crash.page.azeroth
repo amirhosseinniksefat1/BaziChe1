@@ -48,6 +48,7 @@ export default component CasinoCrashPage()
     let frame = 0;
     let poller: ReturnType<typeof setInterval> | null = null;
     let alive = true;
+    let polling = false;
 
     derived held = casino.state();
 
@@ -64,6 +65,17 @@ export default component CasinoCrashPage()
     derived crashed = result !== null && result.status === 'crashed';
 
     derived cashed = result !== null && result.status === 'cashed';
+
+    // Null-safe on purpose: starting the next round clears `result`, and
+    // the banner's children re-read their props in the same flush that
+    // unmounts them - dereferencing `result!` there threw and the page
+    // died to the error boundary right after a settled round.
+    derived resultText = result === null ? '' : cashed
+        ? locale.t('casino.crash.cashed', { multiplier: multiplierText(result.multiplierBps) })
+        : locale.t('casino.crash.crashed', { multiplier: multiplierText(result.crashPointBps ?? result.multiplierBps) });
+
+    derived resultDetail = result === null ? ''
+        : locale.t('casino.result.payout', { amount: gramOf(result.payoutNano) });
 
     /** The climb as an SVG path: time across, log multiplier up. */
     derived curve = (() =>
@@ -93,6 +105,13 @@ export default component CasinoCrashPage()
 
     const finish = (answer: CrashState) =>
     {
+        // One settlement per round: overlapping polls (or a cashout
+        // racing a poll) must not finish twice, and a late answer for a
+        // previous round must not stop the round now running.
+        if (!running || answer.roundId !== roundId)
+        {
+            return;
+        }
         stop();
         running = false;
         result = answer;
@@ -118,13 +137,15 @@ export default component CasinoCrashPage()
 
     const poll = async () =>
     {
-        if (roundId === null || !running)
+        if (roundId === null || !running || polling)
         {
             return;
         }
+        polling = true;
+        const asked = roundId;
         try
         {
-            const answer = await casinoApi.crashState(roundId);
+            const answer = await casinoApi.crashState(asked);
             if (!alive)
             {
                 return;
@@ -141,6 +162,10 @@ export default component CasinoCrashPage()
         catch
         {
             // A missed poll is not a crash; the next one settles it.
+        }
+        finally
+        {
+            polling = false;
         }
     };
 
@@ -233,13 +258,7 @@ export default component CasinoCrashPage()
 
         <Show when={ result !== null }>
             { () =>
-                <ResultBanner
-                    won={ cashed }
-                    text={ cashed
-                        ? locale.t('casino.crash.cashed', { multiplier: multiplierText(result!.multiplierBps) })
-                        : locale.t('casino.crash.crashed', { multiplier: multiplierText(result!.crashPointBps ?? result!.multiplierBps) }) }
-                    detail={ locale.t('casino.result.payout', { amount: gramOf(result!.payoutNano) }) }
-                />
+                <ResultBanner won={ cashed } text={ resultText } detail={ resultDetail } />
             }
         </Show>
 

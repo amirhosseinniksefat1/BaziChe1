@@ -96,6 +96,21 @@ export default component CasinoRoulettePage()
 
     derived won = result !== null && BigInt(result.payoutNano || '0') > 0n;
 
+    // Null-safe: the next spin (or placing a chip) clears `result` and
+    // the banner re-reads its props in the flush that unmounts it.
+    derived pocketText = result === null ? ''
+        : locale.t('casino.roulette.pocket', { number: result.pocket });
+
+    derived colorText = result === null ? ''
+        : locale.t(`casino.roulette.${ result.color }` as MessageKey);
+
+    derived resultText = result === null ? '' : won
+        ? locale.t('casino.result.win', { amount: gramOf(result.payoutNano) })
+        : locale.t('casino.result.lose');
+
+    derived resultDetail = result === null ? ''
+        : `${ locale.t('casino.result.totalBet', { amount: gramOf(result.totalBetNano) }) } · ${ locale.t('casino.result.payout', { amount: gramOf(result.payoutNano) }) }`;
+
     const spotAmount = (type: RouletteBetType, number?: number) =>
         merged
             .filter((bet) => bet.type === type && bet.number === number)
@@ -194,9 +209,9 @@ export default component CasinoRoulettePage()
             <Show when={ result !== null }>
                 { () =>
                     <p class="mt-3 text-center text-ui-md font-semibold text-text" role="status">
-                        { locale.t('casino.roulette.pocket', { number: result!.pocket }) }
+                        { pocketText }
                         {' · '}
-                        { locale.t(`casino.roulette.${ result!.color }` as MessageKey) }
+                        { colorText }
                     </p>
                 }
             </Show>
@@ -204,13 +219,7 @@ export default component CasinoRoulettePage()
 
         <Show when={ result !== null }>
             { () =>
-                <ResultBanner
-                    won={ won }
-                    text={ won
-                        ? locale.t('casino.result.win', { amount: gramOf(result!.payoutNano) })
-                        : locale.t('casino.result.lose') }
-                    detail={ `${ locale.t('casino.result.totalBet', { amount: gramOf(result!.totalBetNano) }) } · ${ locale.t('casino.result.payout', { amount: gramOf(result!.payoutNano) }) }` }
-                />
+                <ResultBanner won={ won } text={ resultText } detail={ resultDetail } />
             }
         </Show>
 

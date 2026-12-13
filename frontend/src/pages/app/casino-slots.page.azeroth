@@ -51,6 +51,15 @@ export default component CasinoSlotsPage()
 
     derived won = result !== null && BigInt(result.payoutNano || '0') > 0n;
 
+    // Null-safe: the next spin clears `result` and the banner re-reads
+    // its props in the flush that unmounts it (see the crash page).
+    derived resultText = result === null ? '' : won
+        ? locale.t('casino.result.win', { amount: gramOf(result.payoutNano) })
+        : locale.t('casino.result.lose');
+
+    derived resultDetail = result === null ? ''
+        : `${ multiplierText(result.multiplierBps) } · ${ locale.t('casino.result.payout', { amount: gramOf(result.payoutNano) }) }`;
+
     const stripFor = (final: number) =>
         Array.from({ length: STRIP }, (_, at) =>
             at === STRIP - 1 ? final : Math.floor(Math.random() * SLOT_SYMBOLS.length));
@@ -111,13 +120,7 @@ export default component CasinoSlotsPage()
 
         <Show when={ result !== null }>
             { () =>
-                <ResultBanner
-                    won={ won }
-                    text={ won
-                        ? locale.t('casino.result.win', { amount: gramOf(result!.payoutNano) })
-                        : locale.t('casino.result.lose') }
-                    detail={ `${ multiplierText(result!.multiplierBps) } · ${ locale.t('casino.result.payout', { amount: gramOf(result!.payoutNano) }) }` }
-                />
+                <ResultBanner won={ won } text={ resultText } detail={ resultDetail } />
             }
         </Show>
 
