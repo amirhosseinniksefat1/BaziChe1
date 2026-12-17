@@ -8,7 +8,9 @@ import {
     canSplit,
     casinoRefusalKey,
     columnOf,
+    crashElapsedOf,
     crashMultiplierBps,
+    CrashDisplayClock,
     dozenOf,
     mergeRouletteBets,
     multiplierText,
@@ -94,6 +96,96 @@ describe('multiplier figures', () =>
         expect(crashMultiplierBps(0.0001, 6931)).toBe(19_999);
         expect(crashMultiplierBps(0.0001, 6932)).toBe(20_001);
         expect(crashMultiplierBps(0.001, 1000)).toBe(Math.floor(10_000 * Math.E));
+    });
+});
+
+
+describe('the crash display clock', () =>
+{
+    const GROWTH = 0.00012;
+
+    it('climbs smoothly from the server elapsed time, whatever the device clock says', () =>
+    {
+        // The production bug: the phone clock ran seconds behind the
+        // server, so Date.now() - startedAtMs stayed negative and the
+        // display sat at 1.00x while the round passed 1.50x. The clock
+        // here never sees a wall clock at all - only the server's
+        // elapsedMs and a local monotonic reading.
+        const clock = new CrashDisplayClock(GROWTH);
+        clock.anchor(40, 1_000_000);
+        const seen: number[] = [];
+        for (let at = 0; at <= 4_000; at += 100)
+        {
+            seen.push(clock.bpsAt(1_000_000 + at));
+        }
+        // No freeze at 1.00x, no jump: every step rises a little.
+        expect(seen[1]).toBeGreaterThan(10_000);
+        for (let at = 1; at < seen.length; at += 1)
+        {
+            expect(seen[at]).toBeGreaterThan(seen[at - 1]);
+            expect(seen[at] - seen[at - 1]).toBeLessThan(400);
+        }
+        // Four seconds in, it reads what the server would settle on.
+        expect(seen[seen.length - 1]).toBe(crashMultiplierBps(GROWTH, 4_040));
+    });
+
+    it('keeps climbing through a two-second poll gap', () =>
+    {
+        const clock = new CrashDisplayClock(GROWTH);
+        clock.anchor(0, 0);
+        clock.resync(250, 250);
+        // No poll answer for two seconds (slow network, throttled tab).
+        const during = [500, 1_000, 1_500, 2_000, 2_250].map((at) => clock.bpsAt(at));
+        for (let at = 1; at < during.length; at += 1)
+        {
+            expect(during[at]).toBeGreaterThan(during[at - 1]);
+        }
+        expect(during[during.length - 1]).toBe(crashMultiplierBps(GROWTH, 2_250));
+    });
+
+    it('eases a resync correction in instead of jumping, and never goes backwards', () =>
+    {
+        const clock = new CrashDisplayClock(GROWTH);
+        clock.anchor(0, 0);
+        const before = clock.bpsAt(1_000);
+        // The server is 600ms ahead of the display (transit lag).
+        clock.resync(1_600, 1_000);
+        const steps = [1_000, 1_100, 1_200, 1_400, 2_000].map((at) => clock.bpsAt(at));
+        expect(steps[0]).toBe(before);
+        for (let at = 1; at < steps.length; at += 1)
+        {
+            expect(steps[at]).toBeGreaterThan(steps[at - 1]);
+        }
+        // Caught up with the server by the end of the ease.
+        expect(steps[steps.length - 1]).toBe(crashMultiplierBps(GROWTH, 2_600));
+    });
+
+    it('a stale poll answer slows the climb but cannot freeze or reverse it', () =>
+    {
+        const clock = new CrashDisplayClock(GROWTH);
+        clock.anchor(0, 0);
+        // Answer generated two seconds ago finally lands.
+        clock.resync(1_000, 3_000);
+        const steps = [3_000, 3_100, 3_200, 3_400, 4_000].map((at) => clock.bpsAt(at));
+        for (let at = 1; at < steps.length; at += 1)
+        {
+            expect(steps[at]).toBeGreaterThan(steps[at - 1]);
+        }
+    });
+
+    it('caps the display at the auto cashout point', () =>
+    {
+        const clock = new CrashDisplayClock(GROWTH);
+        clock.anchor(0, 0, 20_000);
+        expect(clock.bpsAt(60_000)).toBe(20_000);
+    });
+
+    it('reads server elapsed, falling back to the multiplier an older server sends', () =>
+    {
+        expect(crashElapsedOf({ elapsedMs: 1_234, growthPerMs: GROWTH })).toBe(1_234);
+        expect(crashElapsedOf({ multiplierBps: 20_000, growthPerMs: GROWTH }))
+            .toBeCloseTo(Math.log(2) / GROWTH);
+        expect(crashElapsedOf({ growthPerMs: GROWTH })).toBe(0);
     });
 });
 

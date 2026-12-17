@@ -119,6 +119,9 @@ export interface CrashStart
     roundId: string;
     status: 'running';
     startedAtMs: number;
+    /** Server-clock ms since the round started, at answer time. Optional
+     *  only so an older server still renders; see CrashDisplayClock. */
+    elapsedMs?: number;
     growthPerMs: number;
     serverSeedHash: string;
     clientSeed: string;
@@ -135,6 +138,7 @@ export interface CrashState
     crashPointBps: number | null;
     payoutNano: string;
     startedAtMs: number;
+    elapsedMs?: number;
     growthPerMs: number;
     fairness: CasinoFairness;
     balanceNano: string;
@@ -312,6 +316,104 @@ export function crashMultiplierBps(growthPerMs: number, elapsedMs: number): numb
         return 10_000;
     }
     return Math.floor(10_000 * Math.exp(growthPerMs * elapsedMs));
+}
+
+/**
+ * The crash climb as the player sees it, anchored on the server's own
+ * elapsed time instead of comparing clocks.
+ *
+ * The first version painted exp(growth * (Date.now() - startedAtMs)):
+ * startedAtMs is on the server clock, so a phone clock a few seconds
+ * behind the server kept the difference negative and the display sat at
+ * 1.00x for seconds while the round was already past 1.50x, then jumped
+ * straight to the settled number. Here every answer carries the
+ * server's elapsedMs; the page anchors that against a local monotonic
+ * reading (performance.now) and interpolates between polls with the
+ * same growth formula the server settles on. Poll answers resync the
+ * anchor, easing the correction in so the number never jumps and never
+ * goes backwards. Display only - settlement stays the server's word.
+ */
+export class CrashDisplayClock
+{
+    private growthPerMs: number;
+    private anchorElapsedMs = 0;
+    private anchorLocalMs = 0;
+    private correctionMs = 0;
+    private floorBps = 10_000;
+    private capBps: number | null = null;
+
+    constructor(growthPerMs: number)
+    {
+        this.growthPerMs = growthPerMs;
+    }
+
+    /** Start a round: server elapsed at answer time, local reading at receipt. */
+    anchor(serverElapsedMs: number, localNowMs: number, capBps?: number): void
+    {
+        this.anchorElapsedMs = Math.max(0, serverElapsedMs);
+        this.anchorLocalMs = localNowMs;
+        this.correctionMs = 0;
+        this.floorBps = 10_000;
+        this.capBps = capBps !== undefined && capBps > 10_000 ? capBps : null;
+    }
+
+    /**
+     * A poll answer landed: the server says the round is this old. The
+     * difference from what is on screen is eased in over the next
+     * moments rather than snapped, and clamped so even a stale answer
+     * (seconds of network lag) can only slow the climb, never reverse
+     * or freeze it.
+     */
+    resync(serverElapsedMs: number, localNowMs: number): void
+    {
+        const shown = this.elapsedAt(localNowMs);
+        const error = Math.max(0, serverElapsedMs) - shown;
+        this.anchorElapsedMs = shown;
+        this.anchorLocalMs = localNowMs;
+        this.correctionMs = Math.max(-300, Math.min(1_000, error));
+    }
+
+    elapsedAt(localNowMs: number): number
+    {
+        const since = Math.max(0, localNowMs - this.anchorLocalMs);
+        // The correction ramps in linearly over 400ms; with the -300ms
+        // clamp its slope is at worst -0.75, so elapsed always advances
+        // at at least a quarter of real time and never runs backwards.
+        const eased = this.correctionMs * Math.min(1, since / 400);
+        return Math.max(0, this.anchorElapsedMs + since + eased);
+    }
+
+    bpsAt(localNowMs: number): number
+    {
+        let bps = crashMultiplierBps(this.growthPerMs, this.elapsedAt(localNowMs));
+        if (this.capBps !== null)
+        {
+            bps = Math.min(bps, this.capBps);
+        }
+        this.floorBps = Math.max(this.floorBps, bps);
+        return this.floorBps;
+    }
+}
+
+/**
+ * Server elapsed for an answer, falling back to the multiplier it
+ * carries when an older server sends no elapsedMs (ln(bps/10000) is
+ * growth * elapsed by construction).
+ */
+export function crashElapsedOf(
+    answer: { elapsedMs?: number; multiplierBps?: number; growthPerMs: number }
+): number
+{
+    if (answer.elapsedMs !== undefined && Number.isFinite(answer.elapsedMs))
+    {
+        return Math.max(0, answer.elapsedMs);
+    }
+    if (answer.multiplierBps !== undefined && answer.multiplierBps > 10_000
+        && answer.growthPerMs > 0)
+    {
+        return Math.log(answer.multiplierBps / 10_000) / answer.growthPerMs;
+    }
+    return 0;
 }
 
 /** The red pockets of a single-zero wheel; 0 is green and everything else black. */

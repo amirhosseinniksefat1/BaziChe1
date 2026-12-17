@@ -217,6 +217,11 @@ export interface CrashStartView
     roundId: string;
     status: 'running' | 'cashed' | 'crashed';
     startedAtMs: number;
+    /** Server-clock milliseconds since the round started, at answer time.
+     *  The client anchors its climb on this, never on startedAtMs against
+     *  its own clock - a phone clock seconds behind the server pinned the
+     *  display at 1.00x while the round was already past 1.50x. */
+    elapsedMs: number;
     growthPerMs: number;
     serverSeedHash: string;
     clientSeed: string;
@@ -233,6 +238,7 @@ export interface CrashView
     crashPointBps: number | null;
     payoutNano: string;
     startedAtMs: number;
+    elapsedMs: number;
     growthPerMs: number;
     fairness: FairnessView;
     balanceNano: string;
@@ -865,6 +871,7 @@ export function createCasino(db: DataSource, config: CasinoConfig)
             crashPointBps: round.status === 'crashed' ? detail.crashPointBps : null,
             payoutNano: round.payout_nano,
             startedAtMs: detail.startedAtMs,
+            elapsedMs: Math.max(0, clock() - detail.startedAtMs),
             growthPerMs: CRASH_GROWTH_PER_MS,
             fairness: fairnessOf(round, finished),
             ...await balancesOf(runner, round.user_id)
@@ -1607,6 +1614,7 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                         roundId: opened.existing.id,
                         status: opened.existing.status as CrashStartView['status'],
                         startedAtMs: detail.startedAtMs,
+                        elapsedMs: Math.max(0, clock() - detail.startedAtMs),
                         growthPerMs: CRASH_GROWTH_PER_MS,
                         serverSeedHash: opened.existing.server_seed_hash,
                         clientSeed: opened.existing.client_seed,
@@ -1669,6 +1677,7 @@ export function createCasino(db: DataSource, config: CasinoConfig)
                     roundId: round.id,
                     status: 'running' as const,
                     startedAtMs: detail.startedAtMs,
+                    elapsedMs: Math.max(0, clock() - detail.startedAtMs),
                     growthPerMs: CRASH_GROWTH_PER_MS,
                     serverSeedHash: round.server_seed_hash,
                     clientSeed: round.client_seed,

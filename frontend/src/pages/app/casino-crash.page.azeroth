@@ -12,7 +12,8 @@ import {
     casinoApi,
     casinoRefusalKey,
     casinoRequestId,
-    crashMultiplierBps,
+    crashElapsedOf,
+    CrashDisplayClock,
     multiplierText,
     type CrashState
 } from '../../lib/casino.ts';
@@ -43,9 +44,12 @@ export default component CasinoCrashPage()
     state result: CrashState | null = null;
 
     let roundId: string | null = null;
-    let startedAtMs = 0;
-    let growthPerMs = 0;
+    // Anchored on the server's elapsed time, never on startedAtMs against
+    // this device's clock: a phone clock seconds behind the server pinned
+    // the old display at 1.00x while the round was already past 1.50x.
+    let clock: CrashDisplayClock | null = null;
     let frame = 0;
+    let painter: ReturnType<typeof setInterval> | null = null;
     let poller: ReturnType<typeof setInterval> | null = null;
     let alive = true;
     let polling = false;
@@ -96,6 +100,11 @@ export default component CasinoCrashPage()
     const stop = () =>
     {
         cancelAnimationFrame(frame);
+        if (painter !== null)
+        {
+            clearInterval(painter);
+            painter = null;
+        }
         if (poller !== null)
         {
             clearInterval(poller);
@@ -122,16 +131,25 @@ export default component CasinoCrashPage()
         void casino.loadHistory();
     };
 
+    const paint = () =>
+    {
+        if (running && alive && clock !== null)
+        {
+            // The clock only paints the number; whether the round is still
+            // alive is the server's word, polled below, so a skewed device
+            // clock can never cash a round out early, keep a crashed one
+            // climbing, or freeze the display at 1.00x.
+            shownBps = clock.bpsAt(performance.now());
+        }
+    };
+
     const tick = () =>
     {
         if (!running || !alive)
         {
             return;
         }
-        // The clock only paints the number; whether the round is still alive
-        // is the server's word, polled below, so clock skew can never cash
-        // a round out early or keep a crashed one climbing.
-        shownBps = crashMultiplierBps(growthPerMs, Date.now() - startedAtMs);
+        paint();
         frame = requestAnimationFrame(tick);
     };
 
@@ -143,10 +161,11 @@ export default component CasinoCrashPage()
         }
         polling = true;
         const asked = roundId;
+        const sentAt = performance.now();
         try
         {
             const answer = await casinoApi.crashState(asked);
-            if (!alive)
+            if (!alive || asked !== roundId)
             {
                 return;
             }
@@ -156,6 +175,12 @@ export default component CasinoCrashPage()
             }
             else
             {
+                // Resync the climb on the server's elapsed time; half the
+                // round trip approximates the transit since it answered.
+                clock?.resync(
+                    crashElapsedOf(answer) + (performance.now() - sentAt) / 2,
+                    performance.now()
+                );
                 casino.adopt(answer.balanceNano, answer.bonusNano);
             }
         }
@@ -178,15 +203,24 @@ export default component CasinoCrashPage()
         busy = true;
         result = null;
         shownBps = 10_000;
+        const sentAt = performance.now();
         try
         {
             const answer = await casinoApi.crashStart(bet.toString(), casinoRequestId(), autoBps);
             roundId = answer.roundId;
-            startedAtMs = answer.startedAtMs;
-            growthPerMs = answer.growthPerMs;
+            clock = new CrashDisplayClock(answer.growthPerMs);
+            clock.anchor(
+                crashElapsedOf(answer) + (performance.now() - sentAt) / 2,
+                performance.now(),
+                autoBps
+            );
             casino.adopt(answer.balanceNano, answer.bonusNano);
             running = true;
+            paint();
             frame = requestAnimationFrame(tick);
+            // A plain interval paints too, so a WebView that throttles
+            // animation frames still climbs instead of freezing.
+            painter = setInterval(paint, 100);
             poller = setInterval(() => void poll(), 250);
         }
         catch (error)
@@ -305,7 +339,7 @@ export default component CasinoCrashPage()
             }
         >
             { () =>
-                <Button variant="live" size="lg" block loading={ busy } onClick={ () => void cashout() }>
+                <Button variant="live" size="lg" block disabled={ busy } onClick={ () => void cashout() }>
                     { locale.t('casino.crash.cashout') } · { multiplierText(shownBps) }
                 </Button>
             }

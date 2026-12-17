@@ -966,11 +966,15 @@ describe('casino crash', () =>
         await casino.setClientSeed(me, { clientSeed: crashSeedFor((point) => point > 30_000) });
         const started = await casino.crash(me, { betNano: '100000000', requestId: requestId() });
         expect(started.status).toBe('running');
+        // The client anchors its climb on the server's elapsed time, so a
+        // device clock behind the server cannot freeze it at 1.00x.
+        expect(started.elapsedMs).toBe(0);
         const running = await casino.crashState(me, started.roundId);
         expect(running).toMatchObject({ status: 'running', crashPointBps: null, payoutNano: '0' });
         expect(running.fairness.serverSeed).toBeNull();
         fake.now += Math.floor(Math.log(2) / 0.00012);
         const cashed = await casino.crashCashout(me, started.roundId, { requestId: requestId() });
+        expect(cashed.elapsedMs).toBe(Math.floor(Math.log(2) / 0.00012));
         expect(cashed.status).toBe('cashed');
         expect(cashed.multiplierBps).toBeGreaterThanOrEqual(19_900);
         expect(cashed.multiplierBps).toBeLessThanOrEqual(20_100);
