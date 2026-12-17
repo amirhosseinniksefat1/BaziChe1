@@ -25,7 +25,7 @@ export const app: Pick<Dictionary, keyof typeof reference> = {
     'off.shop': 'La tienda está apagada por ahora',
     'off.shop.lead': 'Este servidor todavía no vende estilos. Puedes echar un vistazo, y los estilos que ya tienes funcionan como siempre.',
     'off.paid': 'Jugar por NURA está apagado por ahora',
-    'off.paid.lead': 'Todas las mesas de este servidor son gratis hasta que se encienda.',
+    'off.paid.lead': 'Tables are played for Gram. Link a TON wallet and deposit in Wallet to play.',
     'off.donations': 'Enviar NURA está apagado por ahora',
     'off.donations.lead': 'Nadie en este servidor puede enviar NURA a un jugador hasta que se encienda.',
     'off.markets': 'Elegir al ganador está apagado por ahora',

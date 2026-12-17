@@ -25,7 +25,7 @@ export const app: Pick<Dictionary, keyof typeof reference> = {
     'off.shop': 'Mağaza şu an kapalı',
     'off.shop.lead': 'Bu sunucu henüz görünüm satmıyor. Yine de göz atabilirsin, sahip olduğun görünümler eskisi gibi çalışır.',
     'off.paid': 'NURA ile oynamak şu an kapalı',
-    'off.paid.lead': 'Açılana kadar bu sunucudaki her masa ücretsiz.',
+    'off.paid.lead': 'Tables are played for Gram. Link a TON wallet and deposit in Wallet to play.',
     'off.donations': 'NURA göndermek şu an kapalı',
     'off.donations.lead': 'Açılana kadar bu sunucuda kimse bir oyuncuya NURA gönderemez.',
     'off.markets': 'Kazananı seçmek şu an kapalı',

@@ -100,6 +100,7 @@ export default component PlayWithSheet(props: OverlayProps & { personId: string;
         </Show>
 
         <Show when={ offered }>
+            <p class="text-ui-sm text-muted">{ locale.t('create.stake') }: <span class="tally font-semibold text-text">0.1 GRAM</span></p>
             <ul class="flex flex-col divide-y divide-line rounded-panel border border-line bg-field px-3" aria-label={ locale.t('app.nav.games') }>
                 <For each={ pairs } key={ (game) => game.id } let={ game }>
                     <li>

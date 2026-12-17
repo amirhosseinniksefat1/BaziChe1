@@ -25,7 +25,7 @@ export const app: Pick<Dictionary, keyof typeof reference> = {
     'off.shop': 'A loja está desligada por enquanto',
     'off.shop.lead': 'Este servidor ainda não vende estilos. Você pode dar uma olhada, e os estilos que você já tem funcionam como antes.',
     'off.paid': 'Jogar valendo NURA está desligado por enquanto',
-    'off.paid.lead': 'Todas as mesas deste servidor são grátis até que ele seja ligado.',
+    'off.paid.lead': 'Tables are played for Gram. Link a TON wallet and deposit in Wallet to play.',
     'off.donations': 'Enviar NURA está desligado por enquanto',
     'off.donations.lead': 'Ninguém neste servidor pode enviar NURA para um jogador até que ele seja ligado.',
     'off.markets': 'Escolher o vencedor está desligado por enquanto',

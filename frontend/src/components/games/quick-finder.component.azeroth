@@ -3,11 +3,10 @@ import { Link, useNavigate } from 'azerothjs';
 import FeatureOff from '../app/feature-off.component.azeroth';
 import Button from '../ui/button.component.azeroth';
 import Chip from '../ui/chip.component.azeroth';
-import Segmented from '../ui/segmented.component.azeroth';
 import SheetHeader from '../ui/sheet-header.component.azeroth';
 import { STAKE_LADDER } from '../../../../backend/src/domains/stake/policy.ts';
 import type { GameId } from '../../data/games.ts';
-import { formatsOf, type TableMode } from '../../data/tables.ts';
+import { DEFAULT_GRAM_STAKE_NANO, formatsOf } from '../../data/tables.ts';
 import { faceOf, paceOf } from '../../lib/clocks.ts';
 import { nuraOf } from '../../lib/nura.ts';
 import { gramOf } from '../../lib/gram.ts';
@@ -37,8 +36,8 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
     state ask = recallAsk(props.game, catalogue.rules(props.game));
     state pending = false;
     state stake = null as string | null;
-    /** The Gram tier chosen, nanoGram, or null. Gram is offered first; NURA only while the vault is configured. */
-    state gramStake = null as string | null;
+    /** The Gram tier chosen, nanoGram. Paid only: it starts at the 0.1 GRAM default tier. */
+    state gramStake = DEFAULT_GRAM_STAKE_NANO as string | null;
 
     derived rules = catalogue.rules(game);
 
@@ -50,17 +49,13 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
 
     derived sized = formats.length > 1;
 
-    derived paced = rules.modes.length > 1;
-
     derived aimed = rules.targets.length > 1;
 
     derived cubed = cubeAsked(ask, rules);
 
     derived staked = rules.hasBlinds;
 
-    derived clocked = rules.clocks.length > 0 && (ask.mode ?? 'live') === 'live';
-
-    derived mode = ask.mode ?? 'live';
+    derived clocked = rules.clocks.length > 0;
 
     derived handed = game === 'hokm';
 
@@ -72,17 +67,17 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
 
     derived paidOff = held !== null && !held.configured;
 
-    derived paying = vault !== null && vault.may === 'yes' && mode === 'live';
+    derived paying = vault !== null && vault.may === 'yes';
 
-    derived gramOffering = grams.betting() && mode === 'live';
+    derived gramOffering = grams.betting();
 
     derived gramTiers = gramOffering ? grams.tiers() : [];
 
-    derived gramStaking = gramOffering && gramStake !== null && gramTiers.includes(gramStake) ? gramStake : null;
+    derived gramStaking = gramOffering ? (gramStake !== null && gramTiers.includes(gramStake) ? gramStake : gramTiers[0] ?? null) : null;
 
     derived gramShort = gramStaking !== null && !grams.covers(gramStaking);
 
-    derived offering = mode === 'live' && (gramOffering || paying || paidOff);
+    derived offering = gramOffering || paying || paidOff;
 
     derived ladder = paying ? (vault?.ladder ?? []) : (paidOff && !gramOffering ? [...STAKE_LADDER] : []);
 
@@ -203,23 +198,6 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
                 </fieldset>
             </Show>
 
-            <Show when={ paced }>
-                <fieldset class="flex flex-col gap-2">
-                    <legend class="label mb-2 text-ui-sm text-muted">{ locale.t('create.pace') }</legend>
-                    <Segmented
-                        block
-                        label={ locale.t('create.pace') }
-                        value={ mode }
-                        items={ [
-                        { id: 'live', label: locale.t('games.mode.live'), icon: 'zap' },
-                        { id: 'turns', label: locale.t('games.mode.turns'), icon: 'clock' }
-                    ] }
-                        onChange={ (id) => choose({ ...ask, mode: id as TableMode }) }
-                />
-                    <p class="text-ui-xs text-faint">{ locale.t(mode === 'live' ? 'games.mode.liveHint' : 'games.mode.turnsHint') }</p>
-                </fieldset>
-            </Show>
-
             <Show when={ clocked }>
                 <fieldset class="flex flex-col gap-2">
                     <legend class="label mb-2 text-ui-sm text-muted">{ locale.t('create.clock') }</legend>
@@ -244,11 +222,6 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
                 <fieldset class="flex flex-col gap-2">
                     <legend class="label mb-2 text-ui-sm text-muted">{ locale.t('create.stake') }</legend>
                     <ul class="flex flex-wrap gap-2">
-                        <li>
-                            <Chip selected={ !wagering } onClick={ () => { stake = null; gramStake = null; } }>
-                                <span>{ locale.t('create.stake.free') }</span>
-                            </Chip>
-                        </li>
                         <For each={ gramTiers } key={ (tier) => tier } let={ tier }>
                             <li>
                                 <Chip icon="coins" selected={ gramStaking === tier } onClick={ () => { gramStake = tier; stake = null; } }>
@@ -344,7 +317,7 @@ export default component QuickFinder(props: OverlayProps & { game: GameId })
             </Show>
         </div>
 
-        <Button variant="primary" size="lg" block leading="play" loading={ busy } onClick={ () => void find() }>
+        <Button variant="primary" size="lg" block leading="play" loading={ busy } disabled={ !wagering } onClick={ () => void find() }>
             { locale.t('quickMatch.find') }
         </Button>
         <span class="sr-only" role="status">{ pending ? locale.t('quickMatch.busy') : '' }</span>

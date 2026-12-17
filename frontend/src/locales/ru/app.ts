@@ -25,7 +25,7 @@ export const app: Pick<Dictionary, keyof typeof reference> = {
     'off.shop': 'Магазин сейчас выключен',
     'off.shop.lead': 'Этот сервер пока ничего не продаёт. Можно осмотреться, а то, что у тебя уже есть, работает как прежде.',
     'off.paid': 'Игра на NURA сейчас выключена',
-    'off.paid.lead': 'Пока это не включено, все столы на этом сервере бесплатные.',
+    'off.paid.lead': 'Tables are played for Gram. Link a TON wallet and deposit in Wallet to play.',
     'off.donations': 'Отправка NURA сейчас выключена',
     'off.donations.lead': 'Пока это не включено, никто на этом сервере не может отправить NURA игроку.',
     'off.markets': 'Ставки на победителя сейчас выключены',

@@ -25,7 +25,7 @@ export const app: Pick<Dictionary, keyof typeof reference> = {
     'off.shop': '商店目前已关闭',
     'off.shop.lead': '这台服务器暂时没有出售任何外观。你仍可以随便看看，已拥有的外观照常可用。',
     'off.paid': '押注 NURA 目前已关闭',
-    'off.paid.lead': '在开启之前，这台服务器上的每张牌桌都是免费的。',
+    'off.paid.lead': 'Tables are played for Gram. Link a TON wallet and deposit in Wallet to play.',
     'off.donations': '发送 NURA 目前已关闭',
     'off.donations.lead': '在开启之前，这台服务器上的任何人都不能给玩家发送 NURA。',
     'off.markets': '猜赢家目前已关闭',

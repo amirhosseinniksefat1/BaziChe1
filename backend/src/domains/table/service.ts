@@ -749,6 +749,16 @@ export function createTableService(db: DataSource, social: SocialService, option
         )
         {
             const stake = ask.stake ?? null;
+
+            // Every table is played for a stake. A free search is refused here, at
+            // the domain, so no caller can route around the form that no longer
+            // offers it. Tournament tables are dealt by `seatForTournament`, never
+            // through quick play, so they are untouched.
+            if (stake === null || stake === '0')
+            {
+                throw tableRefusal('gram-required', 'Every table is played for a stake. Pick a Gram amount.');
+            }
+
             const rules = await rulesOf(ask.game);
 
             if (rules === null)
@@ -1069,10 +1079,18 @@ export function createTableService(db: DataSource, social: SocialService, option
             stakeCurrency?: StakeCurrency;
         })
         {
+            const stake = input.stake ?? null;
+
+            // Paid only, friends and invite tables included: a table with no
+            // stake is not opened, whatever door the request came through.
+            if (stake === null || stake === '0')
+            {
+                throw tableRefusal('gram-required', 'Every table is played for a stake. Pick a Gram amount.');
+            }
+
             await mustHaveRoom(me);
 
             const guests = [...new Set(input.invitees)];
-            const stake = input.stake ?? null;
 
             const rules = await rulesOf(input.game);
 
@@ -1288,6 +1306,15 @@ export function createTableService(db: DataSource, social: SocialService, option
             if (table.tournament !== null)
             {
                 throw tableRefusal('table-closed', 'That table is part of a tournament.');
+            }
+
+            // A free table opened before tables went paid-only takes no new
+            // chairs. Whoever is already seated keeps their chair (above), and a
+            // game already running is untouched; it simply cannot fill up or
+            // start again for free.
+            if (table.stake === null)
+            {
+                throw tableRefusal('gram-required', 'Every table is played for a stake. Pick a Gram amount.');
             }
 
             /**
@@ -1601,6 +1628,11 @@ export function createTableService(db: DataSource, social: SocialService, option
             if (table.privacy !== 'invite' && !await canSee(otherId, tableId))
             {
                 throw new ForbiddenError('They cannot reach that table.');
+            }
+
+            if (table.stake === null && table.tournament === null)
+            {
+                throw tableRefusal('gram-required', 'Every table is played for a stake. Pick a Gram amount.');
             }
 
             return await db.transaction(async (tx) =>

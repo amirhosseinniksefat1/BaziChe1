@@ -25,7 +25,7 @@ export const app: Pick<Dictionary, keyof typeof reference> = {
     'off.shop': 'المتجر متوقف الآن',
     'off.shop.lead': 'هذا الخادم لا يبيع أي مظاهر بعد. يمكنك أن تتجوّل فيه، والمظاهر التي تملكها تعمل كما كانت.',
     'off.paid': 'اللعب على NURA متوقف الآن',
-    'off.paid.lead': 'كل طاولات هذا الخادم مجانية إلى أن يُشغَّل.',
+    'off.paid.lead': 'Tables are played for Gram. Link a TON wallet and deposit in Wallet to play.',
     'off.donations': 'إرسال NURA متوقف الآن',
     'off.donations.lead': 'لا أحد على هذا الخادم يستطيع إرسال NURA إلى لاعب إلى أن يُشغَّل.',
     'off.markets': 'توقّع الفائز متوقف الآن',

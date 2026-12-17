@@ -7,7 +7,7 @@ import type { Person } from '../../data/person.ts';
 import { cubeLive } from '../../../../backend/src/domains/match/backgammon/cube.ts';
 import { teamsOf } from '../../../../backend/src/domains/table/teams.ts';
 import { MAX_STAKE_WEI, MIN_TABLE_STAKE_WEI, STAKE_STEP_WEI, cutOf, feeFor, potOf, shareOf } from '../../../../backend/src/domains/stake/policy.ts';
-import { TEAMS_HINT, formatsOf, isValidTable, type Blinds, type TableConfig, type TableFormat, type TableMode, type TablePrivacy } from '../../data/tables.ts';
+import { DEFAULT_GRAM_STAKE_NANO, TEAMS_HINT, formatsOf, isValidTable, type Blinds, type TableConfig, type TableFormat, type TableMode, type TablePrivacy } from '../../data/tables.ts';
 import Icon from '../../icons/icon.component.azeroth';
 import { faceOf, paceOf } from '../../lib/clocks.ts';
 import { amountOf, nuraOf } from '../../lib/nura.ts';
@@ -53,7 +53,7 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
 
     state seats = defaults.seats;
     state paired = defaults.teams;
-    state mode = defaults.mode as TableMode;
+    state mode = 'live' as TableMode;
     state privacy = defaults.privacy as TablePrivacy;
     state target = defaults.target;
     state cube = defaults.cube;
@@ -64,17 +64,17 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
     state invitees = [] as string[];
     state query = '';
     state pending = false;
-    /** Free, one of the dollar shortcuts by how many dollars, or an amount typed in NURA. */
-    state pick = 'free' as 'free' | 'custom' | number;
+    /** One of the dollar shortcuts by how many dollars, or an amount typed in NURA; null while Gram is picked. */
+    state pick = null as 'custom' | number | null;
     state typed = '';
-    /** The Gram tier chosen, nanoGram, or null for free/NURA. Gram is the primary money here. */
-    state gramPick = null as string | null;
+    /** The Gram tier chosen, nanoGram, starting at the 0.1 GRAM default. Gram is the primary money here. */
+    state gramPick = DEFAULT_GRAM_STAKE_NANO as string | null;
 
     derived hasCube = rules.hasCube;
 
     derived hasBlinds = rules.hasBlinds;
 
-    derived clocked = rules.clocks.length > 0 && mode === 'live';
+    derived clocked = rules.clocks.length > 0;
 
     derived cubeOffered = cubeLive(target, true);
 
@@ -96,7 +96,7 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
 
     derived paidOff = held !== null && !held.configured;
 
-    derived paying = vault !== null && mode === 'live';
+    derived paying = vault !== null;
 
     /**
      * Which money this form offers, decided once: Gram tiers first whenever Gram betting is
@@ -104,13 +104,13 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
      * vault is configured, and the paid-off notice only when neither is open - a player with
      * Gram on offer must not be told paid play is shut because the NURA vault is.
      */
-    derived gramOffering = grams.betting() && mode === 'live';
+    derived gramOffering = grams.betting();
 
     derived gramTiers = gramOffering ? grams.tiers() : [];
 
-    derived gramWager = gramOffering && gramPick !== null && gramTiers.includes(gramPick) ? gramPick : null;
+    derived gramWager = gramOffering ? (gramPick !== null && gramTiers.includes(gramPick) ? gramPick : gramTiers[0] ?? null) : null;
 
-    derived offering = mode === 'live' && (gramOffering || vault !== null || paidOff);
+    derived offering = gramOffering || vault !== null || paidOff;
 
     derived payable = vault?.may === 'yes';
 
@@ -179,7 +179,7 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
 
     derived tooMany = invitees.length > seats - 1;
 
-    derived valid = isValidTable(config, rules) && !tooMany && !(gramWager === null && paying && pick !== 'free' && wager === null);
+    derived valid = isValidTable(config, rules) && !tooMany && staked;
 
     derived friends = ((): Person[] =>
     {
@@ -264,23 +264,6 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
             </fieldset>
         </Show>
 
-        <Show when={ rules.modes.length > 1 }>
-            <fieldset class="flex flex-col gap-2">
-                <legend class="label mb-2 text-ui-sm text-muted">{ locale.t('create.pace') }</legend>
-                <Segmented
-                    block
-                    label={ locale.t('create.pace') }
-                    value={ mode }
-                    items={ [
-                        { id: 'live', label: locale.t('games.mode.live'), icon: 'zap' },
-                        { id: 'turns', label: locale.t('games.mode.turns'), icon: 'clock' }
-                    ] }
-                    onChange={ (id) => mode = id as TableMode }
-                />
-                <p class="text-ui-xs text-faint">{ locale.t(mode === 'live' ? 'games.mode.liveHint' : 'games.mode.turnsHint') }</p>
-            </fieldset>
-        </Show>
-
         <Show when={ clocked }>
             <fieldset class="flex flex-col gap-2">
                 <legend class="label mb-2 text-ui-sm text-muted">{ locale.t('create.clock') }</legend>
@@ -301,14 +284,9 @@ export default component CreateGameForm(props: { game: Game; onCreated: (tableId
             <fieldset class="flex flex-col gap-2">
                 <legend class="label mb-2 text-ui-sm text-muted">{ locale.t('create.stake') }</legend>
                 <ul class="flex flex-wrap gap-2">
-                    <li>
-                        <Chip selected={ pick === 'free' && gramPick === null } onClick={ () => { pick = 'free'; gramPick = null; } }>
-                            <span>{ locale.t('create.stake.free') }</span>
-                        </Chip>
-                    </li>
                     <For each={ gramTiers } key={ (tier) => tier } let={ tier }>
                         <li>
-                            <Chip icon="coins" selected={ gramWager === tier } onClick={ () => { gramPick = tier; pick = 'free'; } }>
+                            <Chip icon="coins" selected={ gramWager === tier } onClick={ () => { gramPick = tier; pick = null; } }>
                                 <span><span class="tally">{ gramOf(tier) }</span> GRAM</span>
                             </Chip>
                         </li>

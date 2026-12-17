@@ -171,6 +171,8 @@ export default component OpenHereSheet(props: OverlayProps & { conversationId: s
             </fieldset>
         </Show>
 
+        <p class="text-ui-sm text-muted">{ locale.t('create.stake') }: <span class="tally font-semibold text-text">0.1 GRAM</span></p>
+
         <Button variant="primary" size="lg" block loading={ pending } onClick={ () => open() }>
             { locale.t('openHere.open') }
         </Button>

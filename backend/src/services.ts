@@ -5281,6 +5281,14 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
 
                 if (seen.stake === null)
                 {
+                    // A tournament table is the one free table left, and it is
+                    // dealt by the tournament. A legacy free table cannot ready
+                    // up into a new free game; un-readying stays allowed.
+                    if (ready && seen.tournament === null)
+                    {
+                        throw tableRefusal('gram-required', 'Every table is played for a stake. Pick a Gram amount.');
+                    }
+
                     await table.setReady(me, seen.id, ready);
 
                     if (ready && seen.tournament !== null)
@@ -5547,6 +5555,10 @@ export function buildPorts(db: DataSource, config: ServerConfig, live?: WriteLis
             start: async (me, tableId) =>
             {
                 const seen = await table.byId(me, tableId);
+                if (seen !== null && seen.stake === null && seen.tournament === null && seen.match_id === null)
+                {
+                    throw tableRefusal('gram-required', 'Every table is played for a stake. Pick a Gram amount.');
+                }
                 if (seen !== null && seen.stake !== null && seen.stake_currency === 'gram' && seen.match_id === null)
                 {
                     // Manual retry of the Gram lock: debit and deal now if

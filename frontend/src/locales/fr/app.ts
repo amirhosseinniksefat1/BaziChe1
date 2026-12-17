@@ -25,7 +25,7 @@ export const app: Pick<Dictionary, keyof typeof reference> = {
     'off.shop': 'La boutique est éteinte pour l’instant',
     'off.shop.lead': 'Ce serveur ne vend encore aucun style. Tu peux quand même jeter un œil, et les styles que tu as fonctionnent comme avant.',
     'off.paid': 'Jouer pour des NURA est éteint pour l’instant',
-    'off.paid.lead': 'Toutes les tables de ce serveur sont gratuites jusqu’à ce qu’il soit allumé.',
+    'off.paid.lead': 'Tables are played for Gram. Link a TON wallet and deposit in Wallet to play.',
     'off.donations': 'Envoyer des NURA est éteint pour l’instant',
     'off.donations.lead': 'Personne sur ce serveur ne peut envoyer de NURA à un joueur jusqu’à ce qu’il soit allumé.',
     'off.markets': 'Choisir le gagnant est éteint pour l’instant',

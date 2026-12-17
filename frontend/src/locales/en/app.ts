@@ -19,7 +19,7 @@ export const app = {
     'off.shop': 'The shop is turned off right now',
     'off.shop.lead': 'This server sells no looks yet. You can still look around, and the looks you own work as before.',
     'off.paid': 'Playing for NURA is turned off right now',
-    'off.paid.lead': 'Every table on this server is free until it is turned on.',
+    'off.paid.lead': 'Tables are played for Gram. Link a TON wallet and deposit in Wallet to play.',
     'off.donations': 'Sending NURA is turned off right now',
     'off.donations.lead': 'Nobody on this server can send NURA to a player until it is turned on.',
     'off.markets': 'Backing a winner is turned off right now',

@@ -25,7 +25,7 @@ export const app: Pick<Dictionary, keyof typeof reference> = {
     'off.shop': 'दुकान अभी बंद है',
     'off.shop.lead': 'यह सर्वर अभी कोई लुक नहीं बेचता। तुम घूम-फिरकर देख सकते हो, और तुम्हारे पास जो लुक हैं वे पहले जैसे काम करते हैं।',
     'off.paid': 'NURA के लिए खेलना अभी बंद है',
-    'off.paid.lead': 'जब तक यह चालू नहीं होता, इस सर्वर की हर टेबल मुफ़्त है।',
+    'off.paid.lead': 'Tables are played for Gram. Link a TON wallet and deposit in Wallet to play.',
     'off.donations': 'NURA भेजना अभी बंद है',
     'off.donations.lead': 'जब तक यह चालू नहीं होता, इस सर्वर पर कोई किसी खिलाड़ी को NURA नहीं भेज सकता।',
     'off.markets': 'विजेता चुनना अभी बंद है',

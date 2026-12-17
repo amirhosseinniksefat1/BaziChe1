@@ -23,6 +23,13 @@ export type Stakes = 'none' | 'play-money';
 
 export type Blinds = 'low' | 'mid' | 'high';
 
+/**
+ * The stake every table opens at unless the player picks another tier: 0.1 GRAM,
+ * nanoGram. Tables are paid only - there is no free option - and the welcome
+ * bonus is spent first, so a new player plays this stake with virtual Gram.
+ */
+export const DEFAULT_GRAM_STAKE_NANO = '100000000';
+
 export interface TableConfig
 {
     game: GameId;
@@ -94,6 +101,8 @@ export function defaultTable(game: GameId): TableConfig
         chat: true,
         voice: 'off',
         teams: teamsOf(rules.partners, seats, false),
+        stake: DEFAULT_GRAM_STAKE_NANO,
+        stakeCurrency: 'gram',
         ...(rules.clocks.length === 0 ? {} : { clock: rules.clocks.includes(CLOCK_DEFAULT) ? CLOCK_DEFAULT : rules.clocks[0] })
     };
 }

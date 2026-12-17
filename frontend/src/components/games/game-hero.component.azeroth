@@ -70,7 +70,7 @@ export default component GameHero(props: { game: Game; onQuickPlay: () => void }
                     </Show>
                 </Show>
                 <ul class="flex flex-wrap gap-2" aria-label={ locale.t('game.modes') }>
-                    <For each={ [...rules.modes] } key={ (mode) => mode } let={ mode }>
+                    <For each={ rules.modes.filter((mode) => mode === 'live') } key={ (mode) => mode } let={ mode }>
                         <li class="flex items-center gap-2 whitespace-nowrap rounded-full border border-line bg-void/40 px-3 py-1.5 text-ui-xs text-muted">
                             <Icon name={ mode === 'live' ? 'zap' : 'clock' } size={ 13 } class={ mode === 'live' ? 'text-live' : '' } />
                             <span class="font-semibold text-text">{ locale.t(mode === 'live' ? 'games.mode.live' : 'games.mode.turns') }</span>

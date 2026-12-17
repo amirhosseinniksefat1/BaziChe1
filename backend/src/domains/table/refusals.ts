@@ -33,6 +33,7 @@ export const TABLE_REFUSALS = {
     'vault-running': 409,
     'vault-refused': 409,
     'gram-off': 409,
+    'gram-required': 422,
     'gram-stake': 422,
     'gram-pace': 422,
     'gram-funds': 409,
